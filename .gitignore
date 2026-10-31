@@ -11,3 +11,4 @@ coverage/
 .env
 .orbit/
 .dsh-home/
+.claude-home/

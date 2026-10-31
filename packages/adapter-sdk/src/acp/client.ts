@@ -51,10 +51,7 @@ export class AcpClient {
     try {
       info = await connection.request<InitializeInfo>("initialize", {
         protocolVersion: 1,
-        clientCapabilities: {
-          fs: false,
-          terminal: false,
-        },
+        clientCapabilities: {},
         clientInfo: {
           name: "orbit-mesh",
           version: "0.1.0",

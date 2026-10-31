@@ -117,6 +117,15 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     const adapter = adapters.get(seatCfg.harness);
     if (!adapter || !availableHarnesses.has(seatCfg.harness)) {
       logger.warn({ seatId: seatCfg.seatId, harness: seatCfg.harness }, "Seat harness unavailable; registered as offline");
+      registry.addSeat({
+        seatId: seatCfg.seatId,
+        harness: seatCfg.harness,
+        role: seatCfg.role,
+        adapterId: seatCfg.harness,
+        handle: { spec: seatCfg, handleId: seatCfg.seatId },
+        status: "offline",
+        lastSeenAt: new Date().toISOString(),
+      });
       continue;
     }
 
@@ -158,6 +167,15 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       logger.info({ seatId: seatCfg.seatId, role: seatCfg.role }, "Seat created and registered");
     } catch (err: any) {
       logger.warn({ seatId: seatCfg.seatId, error: err.message }, "Failed to create seat; registered as offline");
+      registry.addSeat({
+        seatId: seatCfg.seatId,
+        harness: seatCfg.harness,
+        role: seatCfg.role,
+        adapterId: seatCfg.harness,
+        handle: { spec: seatCfg, handleId: seatCfg.seatId },
+        status: "offline",
+        lastSeenAt: new Date().toISOString(),
+      });
     }
   }
 

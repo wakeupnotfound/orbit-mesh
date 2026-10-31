@@ -33,8 +33,9 @@ describe("Server Boot & Config (C1-2, C1-8)", () => {
 
     expect(instance).toBeDefined();
     expect(instance.token).toBe("test-token");
-    // Missing harness seat is not created, server survives
-    expect(instance.registry.list().length).toBe(0);
+    // Missing harness seat is registered with offline status, server survives
+    expect(instance.registry.list().length).toBe(1);
+    expect(instance.registry.get("agent://codex/main")?.status).toBe("offline");
 
     await instance.shutdown();
   });

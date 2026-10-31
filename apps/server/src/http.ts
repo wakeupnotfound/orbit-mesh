@@ -40,6 +40,15 @@ export function setupHttpRoutes(
     return true;
   };
 
+  // 0. GET /api/bootstrap (unauthenticated for localhost web client auto-configuration)
+  server.get("/api/bootstrap", async () => {
+    return {
+      token: ctx.token,
+      wsPath: `/ws?t=${ctx.token}`,
+      seats: ctx.registry.list().map(toSeatView),
+    };
+  });
+
   // 1. GET /healthz (unauthenticated)
   server.get("/healthz", async () => {
     const seats = ctx.registry.list();
