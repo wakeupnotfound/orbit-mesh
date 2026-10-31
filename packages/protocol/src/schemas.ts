@@ -142,6 +142,87 @@ export const AgentEventSchema = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof AgentEventSchema>;
 
+
+export const SeatViewSchema = z.object({
+  seatId: z.string().min(1),
+  harness: HarnessKindSchema,
+  role: SeatRoleSchema,
+  status: SeatStatusSchema,
+  label: z.string().optional(),
+  cwd: z.string().optional(),
+});
+export type SeatView = z.infer<typeof SeatViewSchema>;
+
+export const TaskViewSchema = z.object({
+  taskId: z.string().min(1),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  goal: z.string().min(1),
+  state: z.enum(["queued", "running", "done", "failed", "cancelled", "timeout"]),
+  parentTaskId: z.string().nullable().optional(),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().optional(),
+});
+export type TaskView = z.infer<typeof TaskViewSchema>;
+
+export const ServerFrameSchema = z.discriminatedUnion("type", [
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    type: z.literal("hello"),
+    payload: z.object({ serverId: z.string().min(1), resumed: z.boolean() }),
+  }),
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    type: z.literal("snapshot"),
+    payload: z.object({
+      seats: z.array(SeatViewSchema),
+      tasks: z.array(TaskViewSchema),
+      lastSeq: z.number().int().nonnegative(),
+    }),
+  }),
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    type: z.literal("event"),
+    payload: AgentEventSchema,
+  }),
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    type: z.literal("task"),
+    payload: TaskViewSchema,
+  }),
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    type: z.literal("seat"),
+    payload: SeatViewSchema,
+  }),
+]);
+export type ServerFrame = z.infer<typeof ServerFrameSchema>;
+
+export const ClientFrameSchema = z.discriminatedUnion("type", [
+  z.object({
+    v: z.literal(1),
+    type: z.literal("send"),
+    payload: z.object({ text: z.string().min(1) }),
+  }),
+  z.object({
+    v: z.literal(1),
+    type: z.literal("resume"),
+    payload: z.object({ lastSeq: z.number().int().nonnegative() }),
+  }),
+  z.object({
+    v: z.literal(1),
+    type: z.literal("approval"),
+    payload: z.object({ approvalId: z.string().min(1), optionId: z.string().min(1) }),
+  }),
+]);
+export type ClientFrame = z.infer<typeof ClientFrameSchema>;
+
+
 export const RunStatusToSeatStatus: Record<RunStatus, SeatStatus> = {
   ok: "idle",
   failed: "error",

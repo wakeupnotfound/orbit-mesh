@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentEventSchema,
+  ServerFrameSchema,
+  ClientFrameSchema,
   AgentReportSchema,
   DEFAULT_CONSTRAINTS,
   nextSeatStatus,
@@ -218,5 +220,93 @@ describe("nextSeatStatus", () => {
 
   it("文本增量不改变状态", () => {
     expect(nextSeatStatus("working", { type: "text.delta", runId: "r", text: "hi" })).toBe("working");
+  });
+});
+describe("ServerFrame & ClientFrame (C1)", () => {
+  it("解析 ServerFrame: hello, snapshot, event, task, seat", () => {
+    const hello = ServerFrameSchema.parse({
+      v: 1,
+      seq: 1,
+      type: "hello",
+      payload: { serverId: "srv_1", resumed: false },
+    });
+    expect(hello.type).toBe("hello");
+
+    const snapshot = ServerFrameSchema.parse({
+      v: 1,
+      seq: 2,
+      type: "snapshot",
+      payload: {
+        seats: [
+          {
+            seatId: "agent://codex/main",
+            harness: "codex",
+            role: "lead",
+            status: "idle",
+          },
+        ],
+        tasks: [
+          {
+            taskId: "t1",
+            from: "agent://codex/main",
+            to: "agent://codex/worker-1",
+            goal: "build",
+            state: "running",
+          },
+        ],
+        lastSeq: 2,
+      },
+    });
+    expect(snapshot.type).toBe("snapshot");
+
+    const taskFrame = ServerFrameSchema.parse({
+      v: 1,
+      seq: 3,
+      type: "task",
+      payload: {
+        taskId: "t1",
+        from: "agent://codex/main",
+        to: "agent://codex/worker-1",
+        goal: "build",
+        state: "cancelled",
+      },
+    });
+    expect(taskFrame.type).toBe("task");
+
+    const seatFrame = ServerFrameSchema.parse({
+      v: 1,
+      seq: 4,
+      type: "seat",
+      payload: {
+        seatId: "agent://codex/main",
+        harness: "codex",
+        role: "lead",
+        status: "working",
+      },
+    });
+    expect(seatFrame.type).toBe("seat");
+  });
+
+  it("解析 ClientFrame: send, resume, approval", () => {
+    const send = ClientFrameSchema.parse({
+      v: 1,
+      type: "send",
+      payload: { text: "Hello" },
+    });
+    expect(send.type).toBe("send");
+
+    const resume = ClientFrameSchema.parse({
+      v: 1,
+      type: "resume",
+      payload: { lastSeq: 42 },
+    });
+    expect(resume.type).toBe("resume");
+
+    const approval = ClientFrameSchema.parse({
+      v: 1,
+      type: "approval",
+      payload: { approvalId: "appr_1", optionId: "allow" },
+    });
+    expect(approval.type).toBe("approval");
   });
 });

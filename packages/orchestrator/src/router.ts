@@ -50,20 +50,23 @@ export class TaskRouter {
       );
     }
 
-    // Rule 1b: Sender must be registered and must be lead (v1)
-    const fromSeat = this.registry.get(input.from);
-    if (!fromSeat) {
-      throw new UnknownSeatError(
-        `Sender seat ${input.from} is not registered`,
-        input.from
-      );
-    }
-    // Root tasks must be initiated by a lead seat; sub-tasks can be delegated by the executing worker
-    if (input.parentTaskId == null && fromSeat.role !== "lead") {
-      throw new NotLeadError(
-        `Sender ${input.from} is not a lead seat`,
-        input.from
-      );
+    // Rule 1b: Sender must be registered and must be lead, or console sender for root tasks
+    const isConsoleRoot = input.from === "agent://user/console" && input.parentTaskId == null;
+    if (!isConsoleRoot) {
+      const fromSeat = this.registry.get(input.from);
+      if (!fromSeat) {
+        throw new UnknownSeatError(
+          `Sender ${input.from} is not registered`,
+          input.from
+        );
+      }
+      // Root tasks must be initiated by a lead seat; sub-tasks can be delegated by the executing worker
+      if (input.parentTaskId == null && fromSeat.role !== "lead") {
+        throw new NotLeadError(
+          `Sender ${input.from} is not a lead seat`,
+          input.from
+        );
+      }
     }
 
     // Rule 2: Idempotency
