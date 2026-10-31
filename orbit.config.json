@@ -1,0 +1,29 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 53290,
+    "token": "auto"
+  },
+  "harnesses": {
+    "codex": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@zed-industries/codex-acp"
+      ]
+    }
+  },
+  "seats": [
+    {
+      "seatId": "agent://codex/lead",
+      "harness": "codex",
+      "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
+      "role": "lead",
+      "label": "lead-agent"
+    }
+  ],
+  "dispatcher": {
+    "globalConcurrency": 4,
+    "maxQueuePerSeat": 8
+  }
+}

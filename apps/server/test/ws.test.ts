@@ -99,6 +99,16 @@ describe("WebSocket Protocol (C1-3, C1-4, C1-5, C1-6)", () => {
     expect(events).toContain("text.delta");
     expect(events).toContain("run.finished");
 
+    // P1-2 verification: events are NOT double-sent! Each event appears exactly once!
+    const runStartedEvents = events.filter((t: string) => t === "run.started");
+    expect(runStartedEvents.length).toBe(1);
+
+    // P1-3 verification: task frames are broadcast as state advances from queued -> running -> done
+    const taskFrames = receivedFrames.filter((f) => f.type === "task").map((f: any) => f.payload.state);
+    expect(taskFrames).toContain("queued");
+    expect(taskFrames).toContain("running");
+    expect(taskFrames).toContain("done");
+
     ws.close();
     await instance.shutdown();
   });
@@ -156,6 +166,12 @@ describe("WebSocket Protocol (C1-3, C1-4, C1-5, C1-6)", () => {
       (f) => f.type === "hello" && (f.payload as any).resumed === true
     );
     expect(helloResumed).toBeDefined();
+
+    // P2-3 verification: frames strictly greater than lastSeq (seq 2 was requested, so only seq 3 is replayed)
+    const replayedSeqs = receivedFrames
+      .filter((f) => f.type === "event")
+      .map((f) => f.seq);
+    expect(replayedSeqs).toEqual([3, 4]);
 
     ws.close();
     await instance.shutdown();

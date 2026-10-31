@@ -21,6 +21,7 @@ import type { HarnessKind } from "@orbit/protocol";
 import { loadConfig, type OrbitConfig } from "./config.js";
 import { setupWebSocket } from "./ws.js";
 import { setupHttpRoutes } from "./http.js";
+import { setupMcp } from "./mcp.js";
 import { toSeatView } from "./views.js";
 
 export interface BootOptions {
@@ -108,6 +109,12 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     }
 
     try {
+      const isLead = seatCfg.role === "lead";
+      const mcpUrl = `http://${config.server.host}:${config.server.port}/mcp?seat=${encodeURIComponent(seatCfg.seatId)}&t=${token}`;
+      const mcpServers = isLead
+        ? [{ name: "orbit-mesh", command: "http", args: [mcpUrl] }]
+        : undefined;
+
       const handle = await adapter.createSeat({
         seatId: seatCfg.seatId,
         harness: seatCfg.harness,
@@ -115,6 +122,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         label: seatCfg.label,
         env: seatCfg.env,
         role: seatCfg.role,
+        mcpServers,
       });
 
       const entry: SeatEntry = {
@@ -183,6 +191,13 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     webDistPath,
   });
 
+  setupMcp(server, {
+    registry,
+    router,
+    dispatcher,
+    token,
+  });
+
   let isShuttingDown = false;
   const shutdown = async (): Promise<void> => {
     if (isShuttingDown) return;
@@ -197,12 +212,10 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     watchdogTimer.unref();
 
     try {
-      // 1. Cancel active runs
-      const stats = dispatcher.stats();
-      if (stats.running > 0 || stats.queued > 0) {
-        // Cancel all tasks
-        for (const seat of registry.list()) {
-          await dispatcher.cancel(seat.seatId, "Server shutting down");
+      // 1. Cancel active runs by taskId
+      for (const task of dispatcher.listTasks()) {
+        if (task.state === "queued" || task.state === "running") {
+          await dispatcher.cancel(task.envelope.taskId, "Server shutting down");
         }
       }
 

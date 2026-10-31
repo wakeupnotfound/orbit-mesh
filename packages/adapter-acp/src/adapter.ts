@@ -83,9 +83,10 @@ export class AcpAdapter implements AgentAdapter {
 
     try {
       const caps = client.info.agentCapabilities as
-        | { loadSession?: boolean }
+        | { loadSession?: boolean; mcpCapabilities?: Record<string, unknown> }
         | undefined;
       const resume = Boolean(caps?.loadSession);
+      const mcpCapabilities = caps?.mcpCapabilities;
 
       return {
         streaming: true,
@@ -95,6 +96,7 @@ export class AcpAdapter implements AgentAdapter {
         structuredReport: false,
         transport: "jsonrpc",
         verifiedAt: new Date().toISOString(),
+        ...(mcpCapabilities ? { mcpCapabilities } : {}),
       };
     } finally {
       // Must ensure probing process is terminated immediately
@@ -134,6 +136,7 @@ export class AcpAdapter implements AgentAdapter {
     try {
       session = await client.newSession({
         cwd: spec.cwd,
+        mcpServers: spec.mcpServers,
       });
     } catch (err: unknown) {
       await client.close().catch(() => {});

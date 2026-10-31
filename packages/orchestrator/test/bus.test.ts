@@ -42,8 +42,8 @@ describe("EventBus (B1-8)", () => {
     expect(bus.lastSeq).toBe(8);
 
     // Oldest seq currently in buffer is 4 (items 4, 5, 6, 7, 8)
-    // Requesting seq 6 should not be truncated
-    const replayNormal = bus.replayFrom(6);
+    // Client has seq 5, requesting replayFrom(5) returns frames 6, 7, 8 without truncation
+    const replayNormal = bus.replayFrom(5);
     expect(replayNormal.truncated).toBe(false);
     expect(replayNormal.events.length).toBe(3); // 6, 7, 8
     expect((replayNormal.events[0] as any).seq).toBe(6);

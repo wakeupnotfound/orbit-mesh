@@ -33,6 +33,8 @@ export class Dispatcher {
     Array<(record: TaskRecord) => void>
   >();
 
+  public onTaskStateChange?: (task: TaskRecord) => void;
+
   constructor(
     registry: SeatRegistry,
     bus: EventBus,
@@ -68,6 +70,18 @@ export class Dispatcher {
         }
       }
     });
+  }
+
+  listTasks(): TaskRecord[] {
+    return Array.from(this.tasks.values());
+  }
+
+  getTask(taskId: string): TaskRecord | undefined {
+    return this.tasks.get(taskId);
+  }
+
+  currentTaskOfSeat(seatId: string): string | undefined {
+    return this.activeRunsBySeat.get(seatId)?.task.envelope.taskId;
   }
 
   stats(): { queued: number; running: number; seatsBusy: number } {
@@ -110,6 +124,7 @@ export class Dispatcher {
     (task as any)._resolveRunHandle = resolveRunHandle;
 
     queue.push(task);
+    this.onTaskStateChange?.(task);
     this.schedule();
 
     return runHandlePromise;
@@ -137,6 +152,7 @@ export class Dispatcher {
       const task = queue.shift()!;
       task.state = "running";
       task.startedAt = new Date().toISOString();
+      this.onTaskStateChange?.(task);
 
       const runCtx: any = {
         task,
@@ -263,6 +279,7 @@ export class Dispatcher {
     if (error) {
       task.error = error;
     }
+    this.onTaskStateChange?.(task);
 
     // S1: If task was cancelled while still queued, resolve its submit() runHandle promise
     if ((task as any)._resolveRunHandle) {

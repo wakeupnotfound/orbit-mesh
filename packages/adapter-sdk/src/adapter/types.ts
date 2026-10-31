@@ -6,6 +6,8 @@ import type {
   TaskEnvelope,
 } from "@orbit/protocol";
 
+import type { McpServerSpec } from "../acp/types.js";
+
 export interface SeatSpec {
   seatId: string; // e.g. agent://hermes/worker-1
   harness: HarnessKind;
@@ -13,6 +15,7 @@ export interface SeatSpec {
   label?: string;
   env?: Record<string, string>;
   role?: "lead" | "worker";
+  mcpServers?: McpServerSpec[];
 }
 
 export interface HarnessCapabilities {
@@ -23,6 +26,7 @@ export interface HarnessCapabilities {
   structuredReport: boolean;
   transport: "jsonrpc" | "cli-jsonl" | "http+sse" | "ws" | "pty";
   verifiedAt: string; // ISO 时间，probe 时刷新
+  mcpCapabilities?: Record<string, unknown>;
 }
 
 export interface SeatHealth {

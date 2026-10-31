@@ -9,13 +9,14 @@
     "orbit-mesh": "./dist/index.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --external:fastify --external:@fastify/websocket --external:@fastify/static --external:pino --external:ws --outfile=dist/index.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fastify/static": "^10.1.8",
     "@fastify/websocket": "^11.3.4",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@orbit/adapter-acp": "*",
     "@orbit/adapter-sdk": "*",
     "@orbit/orchestrator": "*",

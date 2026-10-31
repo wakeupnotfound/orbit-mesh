@@ -43,17 +43,6 @@ export function setupWebSocket(
   }, 20_000);
   pingInterval.unref();
 
-  // Broadcast authoritative event and task frames to all connected WS clients
-  ctx.bus.subscribe((event: AgentEvent, seq: number) => {
-    const frame: ServerFrame = {
-      v: 1,
-      seq,
-      type: "event",
-      payload: event,
-    };
-    broadcastFrame(frame);
-  });
-
   function broadcastFrame(frame: ServerFrame) {
     const str = JSON.stringify(frame);
     for (const ws of activeSockets) {
@@ -67,6 +56,28 @@ export function setupWebSocket(
     }
   }
 
+  // P1-2: Single broadcast path for events to activeSockets
+  ctx.bus.subscribe((event: AgentEvent, seq: number) => {
+    const frame: ServerFrame = {
+      v: 1,
+      seq,
+      type: "event",
+      payload: event,
+    };
+    broadcastFrame(frame);
+  });
+
+  // P1-3: Broadcast authoritative task state changes to all clients
+  ctx.dispatcher.onTaskStateChange = (task: TaskRecord) => {
+    const frame: ServerFrame = {
+      v: 1,
+      seq: ctx.bus.lastSeq,
+      type: "task",
+      payload: toTaskView(task),
+    };
+    broadcastFrame(frame);
+  };
+
   server.get("/ws", { websocket: true }, (socket, req) => {
     // 1. Token validation
     const query = req.query as { t?: string };
@@ -74,7 +85,7 @@ export function setupWebSocket(
     const providedToken =
       query?.t ||
       (typeof authHeader === "string"
-        ? authHeader.replace(/^Bearers+/i, "")
+        ? authHeader.replace(/^Bearer\s+/i, "")
         : undefined);
 
     if (providedToken !== ctx.token) {
@@ -82,29 +93,19 @@ export function setupWebSocket(
       return;
     }
 
-    activeSockets.add(socket);
-
-    // 2. Race-free subscription: subscribe into a pending buffer before sending snapshot
-    let isBuffering = true;
+    // 2. Race-free subscription: buffer events before snapshot is sent
+    // Note: Do NOT add to activeSockets yet to prevent double delivery!
     const pendingBuffer: ServerFrame[] = [];
 
-    const unsub = ctx.bus.subscribe((event: AgentEvent, seq: number) => {
-      const frame: ServerFrame = {
+    const unsubBuffer = ctx.bus.subscribe((event: AgentEvent, seq: number) => {
+      pendingBuffer.push({
         v: 1,
         seq,
         type: "event",
         payload: event,
-      };
-      if (isBuffering) {
-        pendingBuffer.push(frame);
-      } else {
-        if (socket.readyState === socket.OPEN) {
-          socket.send(JSON.stringify(frame));
-        }
-      }
+      });
     });
 
-    // 3. Send initial hello and snapshot
     const sendFrame = (f: ServerFrame) => {
       if (socket.readyState === socket.OPEN) {
         socket.send(JSON.stringify(f));
@@ -121,26 +122,31 @@ export function setupWebSocket(
       payload: { serverId, resumed: false },
     });
 
+    // P1-3: Include current tasks in snapshot
     const seats = ctx.registry.list().map(toSeatView);
+    const tasks = ctx.dispatcher.listTasks().map(toTaskView);
     sendFrame({
       v: 1,
       seq: initialLastSeq,
       type: "snapshot",
       payload: {
         seats,
-        tasks: [], // Tasks are streamed or retrieved
+        tasks,
         lastSeq: initialLastSeq,
       },
     });
 
-    // 4. Release buffer for frames that arrived after snapshot seq
-    isBuffering = false;
+    // 4. Send any events that arrived during snapshot generation
     for (const buffered of pendingBuffer) {
       if (buffered.seq > initialLastSeq) {
         sendFrame(buffered);
       }
     }
     pendingBuffer.length = 0;
+
+    // Disconnect temporary buffer listener, and add socket to activeSockets
+    unsubBuffer();
+    activeSockets.add(socket);
 
     // 5. Incoming client messages
     socket.on("message", async (data: Buffer | string) => {
@@ -159,12 +165,12 @@ export function setupWebSocket(
       const frame: ClientFrame = parsed.data;
 
       if (frame.type === "resume") {
-        // Handle resume replay
+        // P2-3: Handle resume replay without sequence inversion
         const replay = ctx.bus.replayFrom(frame.payload.lastSeq);
         if (!replay.truncated) {
           sendFrame({
             v: 1,
-            seq: ctx.bus.lastSeq,
+            seq: frame.payload.lastSeq,
             type: "hello",
             payload: { serverId, resumed: true },
           });
@@ -190,7 +196,7 @@ export function setupWebSocket(
             type: "snapshot",
             payload: {
               seats: ctx.registry.list().map(toSeatView),
-              tasks: [],
+              tasks: ctx.dispatcher.listTasks().map(toTaskView),
               lastSeq: ctx.bus.lastSeq,
             },
           });
@@ -232,15 +238,19 @@ export function setupWebSocket(
           };
           ctx.router.registerTaskRecord(record);
 
-          // Broadcast authoritative task frame
-          sendFrame({
-            v: 1,
-            seq: ctx.bus.lastSeq,
-            type: "task",
-            payload: toTaskView(record),
+          // P2-2: Submit to dispatcher with catch to prevent unhandled rejection on QueueFullError
+          ctx.dispatcher.submit(record).catch((err: any) => {
+            sendFrame({
+              v: 1,
+              seq: ctx.bus.lastSeq,
+              type: "event",
+              payload: {
+                type: "adapter.warn",
+                code: "task.submit_failed",
+                message: err.message,
+              },
+            });
           });
-
-          ctx.dispatcher.submit(record);
         } catch (err: any) {
           sendFrame({
             v: 1,
@@ -257,7 +267,6 @@ export function setupWebSocket(
     });
 
     socket.on("close", () => {
-      unsub();
       activeSockets.delete(socket);
     });
   });

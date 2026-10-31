@@ -4,43 +4,74 @@ import { ChatPanel } from "./components/ChatPanel.js";
 import { TaskGraph } from "./components/TaskGraph.js";
 import { ApprovalInbox } from "./components/ApprovalInbox.js";
 import { PacketLayer } from "./components/PacketLayer.js";
-import { initialStoreState, reduceEvent } from "./state/reduce.js";
+import {
+  initialStoreState,
+  reduceEvent,
+  reduceSeat,
+  reduceTask,
+} from "./state/reduce.js";
 import { FakeTransport, type SceneName } from "./transport/fake.js";
-import type { ServerFrame } from "./transport/types.js";
+import { WsTransport } from "./transport/ws.js";
+import type { ServerFrame, Transport } from "./transport/types.js";
+
+type ConnectionMode = "live" | "demo";
 
 export const App: React.FC = () => {
+  // Check if token exists in URL query param (?t=...)
+  const queryParams = new URLSearchParams(
+    typeof window !== "undefined" ? window.location.search : ""
+  );
+  const urlToken = queryParams.get("t");
+
+  const [mode, setMode] = useState<ConnectionMode>(urlToken ? "live" : "demo");
   const [activeScene, setActiveScene] = useState<SceneName>("single-hop");
   const [isPlaying, setIsPlaying] = useState(true);
   const [state, dispatch] = useReducer(reduceEvent, initialStoreState);
-  const transportRef = useRef<FakeTransport | null>(null);
+  const transportRef = useRef<Transport | null>(null);
 
   useEffect(() => {
-    const transport = new FakeTransport(activeScene);
+    let transport: Transport;
+
+    if (mode === "live") {
+      const loc = window.location;
+      const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
+      const wsHost = loc.host || "127.0.0.1:53290";
+      const token = urlToken || "auto";
+      const wsUrl = `${wsProtocol}//${wsHost}/ws?t=${token}`;
+      transport = new WsTransport(wsUrl);
+    } else {
+      transport = new FakeTransport(activeScene);
+    }
+
     transportRef.current = transport;
 
     const unsub = transport.onFrame((frame: ServerFrame) => {
       if (frame.type === "event") {
         dispatch({ ...frame.payload, seq: frame.seq });
+      } else if (frame.type === "task") {
+        // Authoritative server task frame
+        Object.assign(state, reduceTask(state, frame.payload));
+        dispatch({ type: "seat.ready", seatId: "" } as any); // trigger re-render
+      } else if (frame.type === "seat") {
+        // Authoritative server seat frame
+        Object.assign(state, reduceSeat(state, frame.payload));
+        dispatch({ type: "seat.ready", seatId: "" } as any);
       } else if (frame.type === "snapshot") {
-        // Hydrate initial snapshot
         const seatsMap = Object.fromEntries(
           frame.payload.seats.map((s) => [s.seatId, s])
         );
         const tasksMap = Object.fromEntries(
           frame.payload.tasks.map((t) => [t.taskId, t])
         );
-        // Dispatch synthetic snapshot event or initialize
+        state.seats = seatsMap;
+        state.tasks = tasksMap;
+        state.messages = [];
+        state.packets = [];
         dispatch({
           type: "seat.ready",
           seatId: frame.payload.seats[0]?.seatId ?? "agent://codex/lead",
           seq: frame.seq,
         } as any);
-
-        // Update seats and tasks in state directly
-        state.seats = seatsMap;
-        state.tasks = tasksMap;
-        state.messages = [];
-        state.packets = [];
       }
     });
 
@@ -50,32 +81,41 @@ export const App: React.FC = () => {
       unsub();
       transport.disconnect();
     };
-  }, [activeScene]);
+  }, [mode, activeScene]);
 
   const handleSceneChange = (scene: SceneName) => {
+    setMode("demo");
     setActiveScene(scene);
     setIsPlaying(true);
-    transportRef.current?.reset(scene);
+    if (transportRef.current instanceof FakeTransport) {
+      transportRef.current.reset(scene);
+    }
   };
 
   const handleTogglePlay = () => {
-    if (isPlaying) {
-      transportRef.current?.pause();
-      setIsPlaying(false);
-    } else {
-      transportRef.current?.play();
-      setIsPlaying(true);
+    if (transportRef.current instanceof FakeTransport) {
+      if (isPlaying) {
+        transportRef.current.pause();
+        setIsPlaying(false);
+      } else {
+        transportRef.current.play();
+        setIsPlaying(true);
+      }
     }
   };
 
   const handleStep = () => {
-    setIsPlaying(false);
-    transportRef.current?.step();
+    if (transportRef.current instanceof FakeTransport) {
+      setIsPlaying(false);
+      transportRef.current.step();
+    }
   };
 
   const handleReset = () => {
-    transportRef.current?.reset(activeScene);
-    setIsPlaying(true);
+    if (transportRef.current instanceof FakeTransport) {
+      transportRef.current.reset(activeScene);
+      setIsPlaying(true);
+    }
   };
 
   const handleApprovalRespond = (
@@ -115,52 +155,80 @@ export const App: React.FC = () => {
 
           <div className="h-4 w-[1px] bg-[#1E2430]" />
 
-          {/* Scene Selector */}
+          {/* Mode Switcher */}
           <div className="flex items-center gap-1.5 bg-[#0B0E14] p-1 rounded-lg border border-[#1E2430]">
-            {(
-              [
-                ["single-hop", "单跳派活 (12s)"],
-                ["three-hop", "三跳重构 (重试)"],
-                ["failure", "审批拒绝 (离线)"],
-              ] as const
-            ).map(([sceneKey, label]) => (
-              <button
-                key={sceneKey}
-                onClick={() => handleSceneChange(sceneKey)}
-                className={`px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
-                  activeScene === sceneKey
-                    ? "bg-[#252D3D] text-[#E1E4EA] shadow-sm font-semibold"
-                    : "text-[#8D96A5] hover:text-[#E1E4EA]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            <button
+              onClick={() => setMode("live")}
+              className={`px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
+                mode === "live"
+                  ? "bg-[#10B981]/20 text-[#10B981] border border-[#10B981]/40 shadow-sm font-semibold"
+                  : "text-[#8D96A5] hover:text-[#E1E4EA]"
+              }`}
+            >
+              🟢 真实服务 (Live WS)
+            </button>
+            <button
+              onClick={() => setMode("demo")}
+              className={`px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
+                mode === "demo"
+                  ? "bg-[#252D3D] text-[#E1E4EA] shadow-sm font-semibold"
+                  : "text-[#8D96A5] hover:text-[#E1E4EA]"
+              }`}
+            >
+              🎭 演示场景 (Demo)
+            </button>
           </div>
+
+          {/* Scene Selector (in demo mode) */}
+          {mode === "demo" && (
+            <div className="flex items-center gap-1.5 bg-[#0B0E14] p-1 rounded-lg border border-[#1E2430]">
+              {(
+                [
+                  ["single-hop", "单跳派活"],
+                  ["three-hop", "三跳重试"],
+                  ["failure", "审批安全中断"],
+                ] as const
+              ).map(([sceneKey, label]) => (
+                <button
+                  key={sceneKey}
+                  onClick={() => handleSceneChange(sceneKey)}
+                  className={`px-2.5 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
+                    activeScene === sceneKey
+                      ? "bg-[#252D3D] text-[#E1E4EA] shadow-sm font-semibold"
+                      : "text-[#8D96A5] hover:text-[#E1E4EA]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Playback Controls & Stats */}
         <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleTogglePlay}
-              className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#E1E4EA] transition-colors cursor-pointer"
-            >
-              {isPlaying ? "⏸ 暂停" : "▶ 播放"}
-            </button>
-            <button
-              onClick={handleStep}
-              className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#8D96A5] hover:text-[#E1E4EA] transition-colors cursor-pointer"
-            >
-              ⏭ 单步
-            </button>
-            <button
-              onClick={handleReset}
-              className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#8D96A5] hover:text-[#E1E4EA] transition-colors cursor-pointer"
-            >
-              ↺ 重置
-            </button>
-          </div>
+          {mode === "demo" && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleTogglePlay}
+                className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#E1E4EA] transition-colors cursor-pointer"
+              >
+                {isPlaying ? "⏸ 暂停" : "▶ 播放"}
+              </button>
+              <button
+                onClick={handleStep}
+                className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#8D96A5] hover:text-[#E1E4EA] transition-colors cursor-pointer"
+              >
+                ⏭ 单步
+              </button>
+              <button
+                onClick={handleReset}
+                className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#8D96A5] hover:text-[#E1E4EA] transition-colors cursor-pointer"
+              >
+                ↺ 重置
+              </button>
+            </div>
+          )}
 
           <div className="h-4 w-[1px] bg-[#1E2430]" />
 
@@ -189,7 +257,10 @@ export const App: React.FC = () => {
         <ApprovalInbox
           approval={state.activeApproval}
           onRespond={handleApprovalRespond}
-          onClose={() => state.activeApproval && handleApprovalRespond(state.activeApproval.approvalId, "reject")}
+          onClose={() =>
+            state.activeApproval &&
+            handleApprovalRespond(state.activeApproval.approvalId, "reject")
+          }
         />
       </main>
     </div>

@@ -53,13 +53,14 @@ export class EventBus {
     }
 
     const oldestSeq = this.buffer[0]!.seq;
-    if (seq < oldestSeq) {
+    if (seq < oldestSeq - 1) {
       // Requested seq fell out of the ring buffer window
       const events = this.buffer.slice(0, limit).map((b) => b.event);
       return { events, truncated: true };
     }
 
-    const matching = this.buffer.filter((b) => b.seq >= seq);
+    // Client already has 'seq', replay frames with seq > requested
+    const matching = this.buffer.filter((b) => b.seq > seq);
     const events = (limit ? matching.slice(0, limit) : matching).map(
       (b) => b.event
     );

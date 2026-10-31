@@ -308,3 +308,24 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     packets: nextPackets,
   };
 }
+
+export function reduceTask(state: StoreState, task: TaskView): StoreState {
+  return {
+    ...state,
+    tasks: {
+      ...state.tasks,
+      [task.taskId]: task,
+    },
+  };
+}
+
+export function reduceSeat(state: StoreState, seat: SeatView): StoreState {
+  return {
+    ...state,
+    seats: {
+      ...state.seats,
+      [seat.seatId]: seat,
+    },
+  };
+}
+
