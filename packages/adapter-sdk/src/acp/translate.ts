@@ -39,6 +39,8 @@ export class AcpEventTranslator {
     outputTokens?: number;
     durationMs?: number;
     costUsd?: number;
+    contextUsed?: number;
+    contextSize?: number;
   } = {};
 
   constructor(binding: RunBinding, emit: (event: AgentEvent) => void) {
@@ -72,6 +74,11 @@ export class AcpEventTranslator {
     // I6: ignore any late updates after run.finished
     if (this._finished) {
       return;
+    }
+
+    // Q3 / I1: automate start() on first incoming update if not yet started
+    if (!this._started) {
+      this.start();
     }
 
     const kind = update.sessionUpdate;
@@ -156,21 +163,35 @@ export class AcpEventTranslator {
           return;
         }
 
-        // I5: at most one tool.result per toolCallId
-        if (toolCallId && this.finishedToolCalls.has(toolCallId)) {
-          return;
-        }
-        if (toolCallId) {
-          this.finishedToolCalls.add(toolCallId);
-        }
-
         const name =
           (toolCallId ? this.toolCallNames.get(toolCallId) : undefined) ??
           String(update.title ?? update.kind ?? update.name ?? "tool");
 
+        // Q4 / I5: deduplicate terminal updates by toolCallId or fallback key
+        const toolKey = toolCallId || `unnamed_${name}`;
+        if (this.finishedToolCalls.has(toolKey)) {
+          return;
+        }
+        this.finishedToolCalls.add(toolKey);
+
         const ok = status === "completed";
-        const output =
+        // Q2: support update.content (array of ToolCallContent) as well as rawOutput/output
+        let output =
           update.output ?? update.rawOutput ?? update.result ?? update.error;
+        if (output === undefined && update.content !== undefined) {
+          if (Array.isArray(update.content)) {
+            const textParts = update.content
+              .filter(
+                (c: any) =>
+                  c && typeof c === "object" && typeof c.text === "string"
+              )
+              .map((c: any) => c.text);
+            output =
+              textParts.length > 0 ? textParts.join("\n") : update.content;
+          } else {
+            output = update.content;
+          }
+        }
 
         this.emit({
           type: "tool.result",
@@ -195,6 +216,19 @@ export class AcpEventTranslator {
       }
 
       case "usage_update": {
+        // Q1: ACP real schema { sessionUpdate: "usage_update", used: number, size: number, cost?: { amount, currency } }
+        if (typeof update.used === "number") {
+          this.usage.contextUsed = update.used;
+        }
+        if (typeof update.size === "number") {
+          this.usage.contextSize = update.size;
+        }
+        const cost = update.cost as { amount?: number } | undefined;
+        if (typeof cost?.amount === "number") {
+          this.usage.costUsd = cost.amount;
+        }
+
+        // Also support legacy/synthetic token breakdown if present
         const u = (update.usage ?? update) as Record<string, unknown>;
         if (typeof u.inputTokens === "number") {
           this.usage.inputTokens = (this.usage.inputTokens ?? 0) + u.inputTokens;
@@ -205,8 +239,8 @@ export class AcpEventTranslator {
         if (typeof u.durationMs === "number") {
           this.usage.durationMs = (this.usage.durationMs ?? 0) + u.durationMs;
         }
-        if (typeof u.costUsd === "number") {
-          this.usage.costUsd = (this.usage.costUsd ?? 0) + u.costUsd;
+        if (typeof u.costUsd === "number" && this.usage.costUsd === undefined) {
+          this.usage.costUsd = u.costUsd;
         }
         return;
       }
@@ -230,6 +264,9 @@ export class AcpEventTranslator {
     if (this._finished) {
       return;
     }
+    if (!this._started) {
+      this.start();
+    }
     this._finished = true;
 
     const { status, truncated } = this.mapStopReason(result.stopReason);
@@ -251,6 +288,9 @@ export class AcpEventTranslator {
     if (this._finished) {
       return;
     }
+    if (!this._started) {
+      this.start();
+    }
     this._finished = true;
 
     const hasUsage = Object.keys(this.usage).length > 0;
@@ -270,6 +310,9 @@ export class AcpEventTranslator {
   onCancelled(reason: string): void {
     if (this._finished) {
       return;
+    }
+    if (!this._started) {
+      this.start();
     }
     this._finished = true;
 

@@ -7,3 +7,6 @@ export * from "./acp/session.js";
 export * from "./acp/client.js";
 export * from "./acp/translate.js";
 export * from "./acp/bind.js";
+export * from "./adapter/types.js";
+export * from "./adapter/errors.js";
+export * from "./adapter/prompt.js";

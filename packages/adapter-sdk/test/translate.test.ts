@@ -200,6 +200,102 @@ describe("AcpEventTranslator", () => {
 
     expect(events.every((e) => AgentEventSchema.safeParse(e).success)).toBe(true);
   });
+
+  it("Q1 probe: parses real ACP usage_update { used, size, cost } into usage fields", () => {
+    const events: AgentEvent[] = [];
+    const t = new AcpEventTranslator(sampleBinding, (e) => events.push(e));
+    t.start();
+
+    t.onUpdate({
+      sessionUpdate: "usage_update",
+      used: 1200,
+      size: 200000,
+      cost: { amount: 0.0035, currency: "USD" },
+    });
+    t.onPromptResult({ stopReason: "end_turn", updateCount: 1, durationMs: 20 });
+
+    const finished = events.find((e) => e.type === "run.finished") as any;
+    expect(finished.usage).toEqual({
+      contextUsed: 1200,
+      contextSize: 200000,
+      costUsd: 0.0035,
+    });
+    expect(AgentEventSchema.safeParse(finished).success).toBe(true);
+  });
+
+  it("Q2 probe: extracts tool output from tool_call_update.content (ToolCallContent[])", () => {
+    const events: AgentEvent[] = [];
+    const t = new AcpEventTranslator(sampleBinding, (e) => events.push(e));
+    t.start();
+
+    t.onUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: "bash",
+      rawInput: { command: "echo ok" },
+    });
+
+    t.onUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "c1",
+      status: "completed",
+      content: [{ type: "text", text: "extracted content output" }],
+    });
+
+    const result = events.find((e) => e.type === "tool.result") as any;
+    expect(result).toBeDefined();
+    expect(result.output).toBe("extracted content output");
+    expect(AgentEventSchema.safeParse(result).success).toBe(true);
+  });
+
+  it("Q3 probe: automates start() so run.started is never skipped even if caller forgets start()", () => {
+    const events: AgentEvent[] = [];
+    const t = new AcpEventTranslator(sampleBinding, (e) => events.push(e));
+
+    // Caller does NOT call t.start()
+    t.onUpdate({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "direct text" },
+    });
+    t.onPromptResult({ stopReason: "end_turn", updateCount: 1, durationMs: 10 });
+
+    expect(events.length).toBe(3);
+    expect(events[0]!.type).toBe("run.started");
+    expect(events[1]!.type).toBe("text.delta");
+    expect(events[2]!.type).toBe("run.finished");
+  });
+
+  it("Q4 probe: deduplicates duplicate terminal status even when toolCallId is missing", () => {
+    const events: AgentEvent[] = [];
+    const t = new AcpEventTranslator(sampleBinding, (e) => events.push(e));
+    t.start();
+
+    // Tool call without id
+    t.onUpdate({
+      sessionUpdate: "tool_call",
+      title: "read_file",
+      rawInput: { path: "a.txt" },
+    });
+
+    // Duplicate terminal updates
+    t.onUpdate({
+      sessionUpdate: "tool_call_update",
+      title: "read_file",
+      status: "completed",
+      output: "content 1",
+    });
+    t.onUpdate({
+      sessionUpdate: "tool_call_update",
+      title: "read_file",
+      status: "completed",
+      output: "content duplicate",
+    });
+
+    const results = events.filter((e) => e.type === "tool.result");
+    expect(results.length).toBe(1);
+    expect((results[0] as any).output).toBe("content 1");
+  });
+
 });
 
 describe("A4-7: Contract Replay", () => {

@@ -92,6 +92,8 @@ export const UsageSchema = z.object({
   outputTokens: z.number().int().nonnegative().optional(),
   durationMs: z.number().int().nonnegative().optional(),
   costUsd: z.number().nonnegative().optional(),
+  contextUsed: z.number().int().nonnegative().optional(),
+  contextSize: z.number().int().nonnegative().optional(),
 });
 
 const runId = z.string().min(1);

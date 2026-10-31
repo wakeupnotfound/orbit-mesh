@@ -1,0 +1,62 @@
+import type {
+  AgentEvent,
+  HarnessKind,
+  RunStatus,
+  SeatStatus,
+  TaskEnvelope,
+} from "@orbit/protocol";
+
+export interface SeatSpec {
+  seatId: string; // e.g. agent://hermes/worker-1
+  harness: HarnessKind;
+  cwd: string; // 绝对路径
+  label?: string;
+  env?: Record<string, string>;
+  role?: "lead" | "worker";
+}
+
+export interface HarnessCapabilities {
+  streaming: boolean;
+  resume: boolean;
+  interrupt: boolean;
+  approvals: "native" | "auto" | "none";
+  structuredReport: boolean;
+  transport: "jsonrpc" | "cli-jsonl" | "http+sse" | "ws" | "pty";
+  verifiedAt: string; // ISO 时间，probe 时刷新
+}
+
+export interface SeatHealth {
+  alive: boolean;
+  status: SeatStatus; // idle | working | waiting | error | offline
+  lastSeenAt: string;
+}
+
+export interface RunOutcome {
+  status: RunStatus;
+  error?: string;
+  eventCount: number;
+}
+
+export interface RunHandle {
+  runId: string;
+  taskId: string;
+  seatId: string;
+  done: Promise<RunOutcome>; // 一定 settle，绝不挂起
+}
+
+export interface SeatHandle {
+  readonly spec: SeatSpec;
+  readonly handleId: string;
+}
+
+export interface AgentAdapter {
+  readonly kind: HarnessKind | "acp";
+  probe(): Promise<HarnessCapabilities>;
+  createSeat(spec: SeatSpec): Promise<SeatHandle>;
+  submit(seat: SeatHandle, task: TaskEnvelope): Promise<RunHandle>;
+  interrupt(run: RunHandle, reason: string): Promise<void>;
+  health(seat: SeatHandle): Promise<SeatHealth>;
+  dispose(seat: SeatHandle): Promise<void>;
+  /** 事件出口：adapter 不自己推送，由 Broker 注入 */
+  onEvent(sink: (event: AgentEvent) => void): void;
+}
