@@ -95,6 +95,7 @@ export class AcpAdapter implements AgentAdapter {
         approvals: "native",
         structuredReport: false,
         transport: "jsonrpc",
+        lifecycle: "persistent",
         verifiedAt: new Date().toISOString(),
         ...(mcpCapabilities ? { mcpCapabilities } : {}),
       };

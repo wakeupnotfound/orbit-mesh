@@ -27,6 +27,7 @@ export interface HarnessCapabilities {
   transport: "jsonrpc" | "cli-jsonl" | "http+sse" | "ws" | "pty";
   verifiedAt: string; // ISO 时间，probe 时刷新
   mcpCapabilities?: Record<string, unknown>;
+  lifecycle?: "persistent" | "one-shot";
 }
 
 export interface SeatHealth {
@@ -39,6 +40,7 @@ export interface RunOutcome {
   status: RunStatus;
   error?: string;
   eventCount: number;
+  interruptedBy?: "signal" | "collaborative" | "timeout";
 }
 
 export interface RunHandle {
