@@ -97,3 +97,45 @@ node apps/server/dist/index.js --config ./orbit.config.json
 
 对策不是"多写测试"，而是**至少一端来自外部**：真实 schema、真实进程、或官方 SDK 客户端。
 我在 C2 评审里已经用官方 MCP SDK 客户端验过 `/mcp` 端点——这一条就该固化成测试，而不是只存在于我的临时脚本里。
+
+---
+
+## 6. 补充：DSH 作为 worker 的两跳配置（E1 之后）
+
+DSH 这一侧不需要安装额外的东西（本机 app 自带 `dsh`），只缺凭证：
+
+```bash
+export DEEPSEEK_API_KEY=sk-...        # dsh headless 读不到 GUI 的凭证，必须走环境变量
+```
+
+```json
+"harnesses": {
+  "codex": { "command": "npx", "args": ["-y", "@zed-industries/codex-acp"] },
+  "dsh":   { "command": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh", "args": [] }
+},
+"seats": [
+  { "seatId": "agent://codex/lead",  "harness": "codex", "cwd": "/abs/proj", "role": "lead" },
+  { "seatId": "agent://dsh/worker-1","harness": "dsh",   "cwd": "/abs/proj", "role": "worker" }
+]
+```
+
+DSH worker 的判据与 §2.4 相同，另加两条 DSH 特有的：
+
+| # | 观察点 | 通过标准 | 失败时先查 |
+| --- | --- | --- | --- |
+| 7 | 子任务耗时 | 明显比 ACP 慢（一次性进程 + 无增量） | 正常现象，不是 bug |
+| 8 | 失败判定 | 凭证错误时任务显示 failed 而不是空结果 | 退出码不可信，看 `turn_end.reason` |
+
+---
+
+## 7. 当前状态（2026-10-31）
+
+| 环节 | 状态 | 证据 |
+| --- | --- | --- |
+| A 层（传输/会话/翻译/适配器） | ✅ 已验证 | 130 条测试 + 真实 dsh 二进制 |
+| B 层（编排/调度） | ✅ 已验证 | 场景测试三跳链路 |
+| C 层（服务端/MCP） | ✅ 已验证 | 官方 MCP SDK 客户端实连 + 抓帧 |
+| D 层（控制台） | ✅ 已验证 | 浏览器渲染 + Live 模式实连 |
+| **真实 harness 两跳** | ❌ **未验证** | 本机沙箱起不了 codex-acp / 无 DEEPSEEK_API_KEY |
+
+一句话：**代码侧全通，产品侧零验证。** §2 的六条判据是这个项目从"架构成立"走到"产品成立"的唯一门槛。
