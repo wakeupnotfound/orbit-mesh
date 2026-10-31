@@ -117,7 +117,10 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({
                   </span>
                 </div>
 
-                <div className="text-xs font-medium text-[#E1E4EA] mb-2 leading-snug">
+                <div
+                  className="text-xs font-medium text-[#E1E4EA] mb-2 leading-snug line-clamp-3 break-words"
+                  title={task.goal}
+                >
                   {task.goal}
                 </div>
 

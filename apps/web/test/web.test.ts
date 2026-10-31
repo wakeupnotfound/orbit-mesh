@@ -3,7 +3,13 @@ import { AgentEventSchema } from "@orbit/protocol";
 import { singleHopScript } from "../src/scenes/single-hop.js";
 import { threeHopScript } from "../src/scenes/three-hop.js";
 import { failureScript } from "../src/scenes/failure.js";
-import { initialStoreState, reduceEvent, type StoreState } from "../src/state/reduce.js";
+import {
+  initialStoreState,
+  reduceEvent,
+  reduceAction,
+  parseReportFromText,
+  type StoreState,
+} from "../src/state/reduce.js";
 import { FakeTransport } from "../src/transport/fake.js";
 import type { ServerFrame } from "../src/transport/types.js";
 
@@ -169,4 +175,119 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     transport.disconnect();
   });
 
+  it("P0-1 & P0-2: reduceAction handles local user echo and authoritative frames immutably", () => {
+    let state: StoreState = {
+      ...initialStoreState,
+      seats: {
+        "agent://claude-code/lead": {
+          seatId: "agent://claude-code/lead",
+          harness: "claude-code" as any,
+          role: "lead" as any,
+          status: "idle" as any,
+        },
+        "agent://dsh/worker-1": {
+          seatId: "agent://dsh/worker-1",
+          harness: "dsh" as any,
+          role: "worker" as any,
+          status: "idle" as any,
+        },
+      },
+    };
+
+    // 1. User sends message locally -> immediate echo + lead seat working + submitting state
+    state = reduceAction(state, {
+      kind: "local",
+      message: {
+        id: "msg_u1",
+        sender: "You",
+        channel: "user",
+        text: "count ts files",
+        timestamp: "12:00:00",
+      },
+    });
+
+    expect(state.messages.length).toBe(1);
+    expect(state.messages[0]!.sender).toBe("You");
+    expect(state.isSubmitting).toBe(true);
+    expect(state.activeRunStartedAt).toBeDefined();
+    expect(state.seats["agent://claude-code/lead"]!.status).toBe("working");
+
+    // 2. Authoritative task frame arrives: running -> dispatch packet generated
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "task",
+        seq: 10,
+        payload: {
+          taskId: "tsk_delegated",
+          from: "agent://claude-code/lead",
+          to: "agent://dsh/worker-1",
+          goal: "run dsh count",
+          state: "running",
+        },
+      },
+    });
+
+    expect(state.tasks["tsk_delegated"]!.state).toBe("running");
+    expect(state.seats["agent://dsh/worker-1"]!.status).toBe("working");
+    expect(state.packets.length).toBe(1);
+    expect(state.packets[0]!.type).toBe("dispatch");
+    expect(state.packets[0]!.isCrossHarness).toBe(true);
+
+    // 3. Task frame arrives: done -> return packet generated + worker returns to idle
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "task",
+        seq: 11,
+        payload: {
+          taskId: "tsk_delegated",
+          from: "agent://claude-code/lead",
+          to: "agent://dsh/worker-1",
+          goal: "run dsh count",
+          state: "done",
+        },
+      },
+    });
+
+    expect(state.tasks["tsk_delegated"]!.state).toBe("done");
+    expect(state.seats["agent://dsh/worker-1"]!.status).toBe("idle");
+    const returnPkt = state.packets.find((p) => p.type === "return");
+    expect(returnPkt).toBeDefined();
+
+    // 4. text.delta arrives -> isSubmitting resets to false
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "event",
+        seq: 12,
+        payload: {
+          type: "text.delta",
+          runId: "r_lead",
+          text: "Found 62 ts files in repo.",
+        },
+      },
+    });
+
+    expect(state.isSubmitting).toBe(false);
+    expect(state.activeRunStartedAt).toBeNull();
+    const lastMsg = state.messages[state.messages.length - 1];
+    expect(lastMsg!.text).toContain("Found 62 ts files");
+  });
+
+  it("P2-1: parseReportFromText extracts report blocks into structured cards", () => {
+    const raw = `Here is my answer.
+
+\`\`\`report
+{"status":"done","summary":"All done","evidence":["checked files"]}
+\`\`\``;
+    const { cleanText, report } = parseReportFromText(raw);
+    expect(cleanText).toBe("Here is my answer.");
+    expect(report).toBeDefined();
+    expect(report.status).toBe("done");
+    expect(report.summary).toBe("All done");
+  });
 });

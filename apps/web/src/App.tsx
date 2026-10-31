@@ -6,9 +6,8 @@ import { ApprovalInbox } from "./components/ApprovalInbox.js";
 import { PacketLayer } from "./components/PacketLayer.js";
 import {
   initialStoreState,
-  reduceEvent,
-  reduceSeat,
-  reduceTask,
+  reduceAction,
+  type ChatMessage,
 } from "./state/reduce.js";
 import { FakeTransport, type SceneName } from "./transport/fake.js";
 import { WsTransport } from "./transport/ws.js";
@@ -26,8 +25,27 @@ export const App: React.FC = () => {
   const [mode, setMode] = useState<ConnectionMode>(urlToken ? "live" : "demo");
   const [activeScene, setActiveScene] = useState<SceneName>("single-hop");
   const [isPlaying, setIsPlaying] = useState(true);
-  const [state, dispatch] = useReducer(reduceEvent, initialStoreState);
+  const [state, dispatch] = useReducer(reduceAction, initialStoreState);
   const transportRef = useRef<Transport | null>(null);
+  const [thinkingSeconds, setThinkingSeconds] = useState(0);
+
+  // P0-3: Thinking timer ticker
+  useEffect(() => {
+    let timer: NodeJS.Timeout | undefined;
+    if (state.isSubmitting && state.activeRunStartedAt) {
+      setThinkingSeconds((Date.now() - state.activeRunStartedAt) / 1000);
+      timer = setInterval(() => {
+        setThinkingSeconds(
+          (Date.now() - (state.activeRunStartedAt || Date.now())) / 1000
+        );
+      }, 100);
+    } else {
+      setThinkingSeconds(0);
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [state.isSubmitting, state.activeRunStartedAt]);
 
   useEffect(() => {
     let transport: Transport;
@@ -35,7 +53,7 @@ export const App: React.FC = () => {
     if (mode === "live") {
       const loc = window.location;
       const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
-      const wsHost = loc.host || "127.0.0.1:53290";
+      const wsHost = loc.host || "127.0.0.1:53292";
       const token = urlToken || "auto";
       const wsUrl = `${wsProtocol}//${wsHost}/ws?t=${token}`;
       transport = new WsTransport(wsUrl);
@@ -45,34 +63,9 @@ export const App: React.FC = () => {
 
     transportRef.current = transport;
 
+    // P0-1: Clean immutable frame dispatch into reduceAction
     const unsub = transport.onFrame((frame: ServerFrame) => {
-      if (frame.type === "event") {
-        dispatch({ ...frame.payload, seq: frame.seq });
-      } else if (frame.type === "task") {
-        // Authoritative server task frame
-        Object.assign(state, reduceTask(state, frame.payload));
-        dispatch({ type: "seat.ready", seatId: "" } as any); // trigger re-render
-      } else if (frame.type === "seat") {
-        // Authoritative server seat frame
-        Object.assign(state, reduceSeat(state, frame.payload));
-        dispatch({ type: "seat.ready", seatId: "" } as any);
-      } else if (frame.type === "snapshot") {
-        const seatsMap = Object.fromEntries(
-          frame.payload.seats.map((s) => [s.seatId, s])
-        );
-        const tasksMap = Object.fromEntries(
-          frame.payload.tasks.map((t) => [t.taskId, t])
-        );
-        state.seats = seatsMap;
-        state.tasks = tasksMap;
-        state.messages = [];
-        state.packets = [];
-        dispatch({
-          type: "seat.ready",
-          seatId: frame.payload.seats[0]?.seatId ?? "agent://codex/lead",
-          seq: frame.seq,
-        } as any);
-      }
+      dispatch({ kind: "frame", frame });
     });
 
     transport.connect();
@@ -130,6 +123,16 @@ export const App: React.FC = () => {
   };
 
   const handleSendMessage = (text: string) => {
+    // P0-2: Immediate local user bubble echo (< 50ms)
+    const userMsg: ChatMessage = {
+      id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      sender: "You",
+      channel: "user",
+      text,
+      timestamp: new Date().toLocaleTimeString(),
+    };
+    dispatch({ kind: "local", message: userMsg });
+
     transportRef.current?.send({
       v: 1,
       type: "send",
@@ -246,6 +249,8 @@ export const App: React.FC = () => {
         <HarnessRail seats={state.seats} />
         <ChatPanel
           messages={state.messages}
+          isSubmitting={state.isSubmitting}
+          thinkingSeconds={thinkingSeconds}
           onSendMessage={handleSendMessage}
         />
         <TaskGraph tasks={state.tasks} />
