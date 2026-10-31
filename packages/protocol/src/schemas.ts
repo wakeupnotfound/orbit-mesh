@@ -1,0 +1,138 @@
+import { z } from "zod";
+
+/** 六种受支持的 Harness。新增一家 = 加一个枚举值 + 一个 adapter 包。 */
+export const HarnessKindSchema = z.enum([
+  "claude-code",
+  "codex",
+  "dsh",
+  "openclaw",
+  "opencode",
+  "hermes",
+]);
+export type HarnessKind = z.infer<typeof HarnessKindSchema>;
+
+/** 座位角色：lead 拥有编排工具，worker 只执行。移交主 Agent = 改这个标记位。 */
+export const SeatRoleSchema = z.enum(["lead", "worker"]);
+export type SeatRole = z.infer<typeof SeatRoleSchema>;
+
+/** 由事件推导，不由轮询产生。 */
+export const SeatStatusSchema = z.enum(["idle", "working", "waiting", "error", "offline"]);
+export type SeatStatus = z.infer<typeof SeatStatusSchema>;
+
+export const SEAT_ID_PATTERN = /^agent:\/\/[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
+export const SeatIdSchema = z
+  .string()
+  .regex(SEAT_ID_PATTERN, "seat id 必须形如 agent://codex/worker-1");
+
+export const SeatSchema = z.object({
+  id: SeatIdSchema,
+  harness: HarnessKindSchema,
+  label: z.string().min(1),
+  cwd: z.string().min(1),
+  role: SeatRoleSchema.default("worker"),
+  status: SeatStatusSchema.default("idle"),
+  sessionRef: z.string().min(1).optional(),
+  lastSeenAt: z.string().min(1).optional(),
+});
+export type Seat = z.infer<typeof SeatSchema>;
+
+export const IntentSchema = z.enum(["delegate", "ask", "report", "escalate"]);
+export type Intent = z.infer<typeof IntentSchema>;
+
+export const ConstraintsSchema = z.object({
+  cwd: z.string().min(1).optional(),
+  deadlineMs: z.number().int().positive().default(15 * 60_000),
+  maxHops: z.number().int().min(0).max(5).default(2),
+  tokenBudget: z.number().int().positive().optional(),
+  allowedTools: z.array(z.string().min(1)).optional(),
+});
+export type Constraints = z.infer<typeof ConstraintsSchema>;
+
+/** 预先解析一次，避免 .default({}) 绕过内层默认值。 */
+export const DEFAULT_CONSTRAINTS: Constraints = ConstraintsSchema.parse({});
+
+export const TaskEnvelopeSchema = z.object({
+  taskId: z.string().min(1),
+  parentTaskId: z.string().min(1).nullish(),
+  from: SeatIdSchema,
+  to: SeatIdSchema,
+  intent: IntentSchema,
+  goal: z.string().min(1),
+  context: z.record(z.string(), z.unknown()).default({}),
+  constraints: ConstraintsSchema.default(DEFAULT_CONSTRAINTS),
+  idempotencyKey: z.string().min(8).optional(),
+  createdAt: z.string().min(1),
+});
+export type TaskEnvelope = z.infer<typeof TaskEnvelopeSchema>;
+
+export const RunStatusSchema = z.enum(["ok", "failed", "cancelled", "timeout", "interrupted"]);
+export type RunStatus = z.infer<typeof RunStatusSchema>;
+
+export const ReportStatusSchema = z.enum(["done", "partial", "blocked", "failed"]);
+export type ReportStatus = z.infer<typeof ReportStatusSchema>;
+
+export const ArtifactSchema = z.object({
+  path: z.string().min(1),
+  kind: z.string().min(1),
+});
+
+export const AgentReportSchema = z.object({
+  status: ReportStatusSchema,
+  summary: z.string().min(1),
+  evidence: z.array(z.string()).default([]),
+  artifacts: z.array(ArtifactSchema).default([]),
+  openQuestions: z.array(z.string()).optional(),
+  nextSuggestions: z.array(z.string()).optional(),
+  confidence: z.enum(["high", "low"]).default("high"),
+});
+export type AgentReport = z.infer<typeof AgentReportSchema>;
+
+export const UsageSchema = z.object({
+  inputTokens: z.number().int().nonnegative().optional(),
+  outputTokens: z.number().int().nonnegative().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  costUsd: z.number().nonnegative().optional(),
+});
+
+const runId = z.string().min(1);
+
+export const AgentEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("seat.ready"), seatId: SeatIdSchema, sessionRef: z.string().min(1).optional() }),
+  z.object({ type: z.literal("run.started"), runId, taskId: z.string().min(1) }),
+  z.object({ type: z.literal("text.delta"), runId, text: z.string() }),
+  z.object({ type: z.literal("tool.call"), runId, name: z.string().min(1), input: z.unknown() }),
+  z.object({ type: z.literal("tool.result"), runId, name: z.string().min(1), ok: z.boolean() }),
+  z.object({
+    type: z.literal("approval.requested"),
+    runId,
+    approvalId: z.string().min(1),
+    title: z.string().min(1),
+    detail: z.string().default(""),
+  }),
+  z.object({ type: z.literal("report"), runId, report: AgentReportSchema }),
+  z.object({ type: z.literal("run.finished"), runId, status: RunStatusSchema, usage: UsageSchema.optional() }),
+  z.object({ type: z.literal("adapter.warn"), runId: z.string().min(1).optional(), code: z.string().min(1), message: z.string() }),
+]);
+export type AgentEvent = z.infer<typeof AgentEventSchema>;
+
+export const RunStatusToSeatStatus: Record<RunStatus, SeatStatus> = {
+  ok: "idle",
+  failed: "error",
+  cancelled: "idle",
+  timeout: "error",
+  interrupted: "error",
+};
+
+/** 事件 → 座位状态。前端与后端共用这一份推导，避免两处逻辑漂移。 */
+export function nextSeatStatus(current: SeatStatus, event: AgentEvent): SeatStatus {
+  switch (event.type) {
+    case "run.started":
+      return "working";
+    case "approval.requested":
+      return "waiting";
+    case "run.finished":
+      return RunStatusToSeatStatus[event.status];
+    default:
+      return current;
+  }
+}

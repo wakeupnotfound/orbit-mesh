@@ -1,7 +1,8 @@
-# Orbit Mesh — 跨 Harness Agent 通信与编排平台（设计方案 v0.1）
+# Orbit Mesh — 跨 Harness Agent 通信与编排平台（设计方案 v0.2）
 
 - 日期：2026-10-31
-- 状态：待评审（Draft）
+- 状态：已定稿待开工（决策 D1–D4 已锁定）
+- 变更：v0.2 引入 ACP 分层策略；锁定 Hermes = NousResearch/hermes-agent；主 Agent 支持随时移交
 - 作者：Orbit Mesh 项目组
 - 目标读者：产品 / 前端 / 后端 / Agent 集成工程师
 
@@ -114,6 +115,27 @@ flowchart LR
 
 ## 5. 接入层：Adapter 契约
 
+### 5.0 分层策略：ACP 优先（v0.2 新增）
+
+调研六家时发现一个关键事实：其中四家可以直接或间接讲 **ACP（Agent Client Protocol）**——一个基于 JSON-RPC/stdio 的 Host↔Agent 标准，原生提供流式消息、工具调用、文件 diff、权限审批与会话恢复。
+
+| Harness | ACP 形态 | 证据（已核实） |
+| --- | --- | --- |
+| Hermes | 原生 `hermes acp` / `hermes-acp` / `python -m acp_adapter` | 官方文档 ACP Host Integration |
+| Claude Code | `@zed-industries/claude-code-acp` @ 0.16.2 | npm registry |
+| Codex | `codex-acp` @ 1.11.0、`@zed-industries/codex-acp` @ 0.16.0 | npm registry |
+| OpenCode | 待验证（已确认 `opencode serve`） | — |
+
+意义：**一套 `AcpAdapter` 覆盖半个舰队**。而且 ACP 的 `session/new` 允许 host 自带 MCP servers——`mesh.*` 工具可以按会话注入，不必改任何 harness 的配置文件。这是整个方案最大的成本杠杆。
+
+三层策略，按 `probe()` 结果逐级降级：
+
+| 层 | 协议 | 覆盖 | 实现成本 |
+| --- | --- | --- | --- |
+| **T1 ACP** | JSON-RPC / stdio | Hermes、Claude Code、Codex（+ 可能的 OpenCode） | 一套实现，四处复用 |
+| **T2 原生服务** | HTTP+SSE / WS / CLI JSONL | OpenCode serve、OpenClaw gateway、DSH headless/web | 每家一个薄适配 |
+| **T3 PTY** | 屏幕解析 | 仅兜底 | 高维护，状态判定禁用 |
+
 ### 5.1 接口
 
 ```ts
@@ -173,7 +195,7 @@ export type AgentEvent =
 | **DeepSeek Harness** | `dsh headless "<task>"`（一次性）；`dsh web`（HTTP+WS，token 鉴权）；插件 SDK | cli / http+ws | ✅ | 会话落 `~/.dsh/sessions` | 本机已验证 CLI 存在；web 端点 401，需带 token |
 | **OpenClaw** | gateway WS（`sessions.spawn` / `sessions.send`）；plugin SDK | ws | ✅ | ✅ | 与 mesh 的 subagent 语义重叠，做桥接而非替换 |
 | **OpenCode** | `opencode serve` + REST/SSE `/event`；`@opencode-ai/sdk` | http+sse | ✅ | sessionId ⚠️ | 最"服务化"，接入成本最低 |
-| **Hermes** | 待定 ❓ | ? | ? | ? | **需确认是哪个项目**（见 §12 决策 D1） |
+| **Hermes** | 首选 ACP：`hermes acp`（stdio JSON-RPC）；兜底 OpenAI 兼容 API：`hermes gateway` → `:8642/v1`（含 `/v1/runs` + SSE） | jsonrpc / http+sse | ✅ | ✅ ACP session/load | NousResearch/hermes-agent，MIT；ACP 工具集含 `delegate_task` |
 | 兜底 | PTY + 屏幕解析 | pty | ❌ | ❌ | 仅当某 harness 无任何程序化接口时使用；脆弱，必须隔离 |
 
 ### 5.4 兜底策略（PTY）
@@ -377,19 +399,24 @@ orbit-mesh/
 │   └── web/          # React + Vite
 ├── packages/
 │   ├── protocol/     # Zod schema、信封、事件、状态机（前后端共享）
-│   ├── adapter-sdk/  # AgentAdapter 基类、事件归一化、契约测试工具
 │   ├── store/        # Drizzle + SQLite
-│   └── adapters/
-│       ├── claude-code/  codex/  dsh/  openclaw/  opencode/  hermes/
+│   ├── adapter-claude-code/  adapter-codex/  adapter-dsh/
+│   ├── adapter-openclaw/     adapter-opencode/ adapter-hermes/
+│   └── adapter-sdk/          # AgentAdapter 基类、ACP 客户端、契约测试工具
 └── docs/plans/
 ```
 
-- 语言：TypeScript strict，Node 22+，pnpm workspace。
+- 语言：TypeScript 5.9 strict（暂钉 5.x，TS 7 待生态验证后升级），Node 20+（本机 20.20.1 已验），**npm workspaces**（要求 npm ≥ 11，见下）。
 - 服务端：Fastify 5 + @fastify/websocket、Zod、Drizzle + better-sqlite3、pino。
 - 适配器：`node:child_process` + readline 解析 JSONL；`undici` + SSE 连 OpenCode；`ws` 连 OpenClaw。
 - MCP：`@modelcontextprotocol/sdk`（stdio + streamable-http 双模式）。
 - 前端：React 19 + Vite + Tailwind v4 + shadcn/ui + TanStack Query + Framer Motion + @xyflow/react。
 - 桌面壳：暂不做。先 `npx orbit-mesh` 起本地 web；确有需要再套 Tauri。
+
+> **工具链实测记录（2026-10-31）**：npm 10.8.2 在解析 vitest 5 的 peer 依赖时崩溃
+> （`Cannot read properties of null (reading 'edgesOut')`，arborist 缺陷），npm 11.21.1 正常。
+> pnpm 经 corepack 需写 `~/.cache/node/corepack`，在受限沙箱下 EPERM。
+> 因此仓库统一用 npm workspaces，并在 `.npmrc` 把 cache 指到工作区内，保证可复现。
 
 ---
 
@@ -397,9 +424,12 @@ orbit-mesh/
 
 ### M0 · 打通两跳（约 3–4 天）
 
-范围：server 骨架 + protocol + Claude Code adapter + DSH adapter + MCP `mesh.delegate/list_agents` + 侧栏状态 + 派活动效原型。
+拆成两小步，先同协议、再跨协议：
 
-**验收**：在 UI 里对主 Agent 说"让 DSH 那边跑一下 `pnpm test`"，主 Agent 调 `mesh.delegate`，卡片飞到 DSH 座位，DSH 跑完回报，主 Agent 汇总。侧栏状态与动画全程正确，刷新页面不丢状态。
+- **M0a（1–2 天）ACP 双跳**：server 骨架 + protocol + `AcpAdapter`。主 Agent = Claude Code（经 `claude-code-acp`），子 Agent = Hermes（`hermes acp`）。两者共用一套 adapter，最快跑通链路。
+- **M0b（1–2 天）跨协议**：加入 DSH `headless`（T2 层），证明"非 ACP 的 harness 同样能进 mesh"，抽象不过度拟合 ACP。
+
+**验收**：在 UI 里对主 Agent 说"让 Hermes 那边跑一下 `pnpm test`"，主 Agent 调 `mesh.delegate`，卡片飞到 Hermes 座位，跑完回报，主 Agent 汇总；再把目标换成 DSH 座位重复一次。侧栏状态与动效全程正确，刷新页面不丢状态。
 
 ### M1 · 覆盖主流四家（约 1 周）
 
@@ -432,13 +462,17 @@ OpenClaw + Hermes；挂载模式（接管用户已开的会话）；多机 relay
 
 ## 13. 待拍板决策
 
-| # | 决策 | 选项 | 建议 |
-| --- | --- | --- | --- |
-| D1 | Hermes 指哪个项目 | hermes-agent / hermes-global / 其它 | 请确认仓库地址，M0 里补一次能力探测 |
-| D2 | 主 Agent 的归属 | A 固定某个 seat；B 可随时切换；C mesh 内建调度器也能当主 | **B**：默认一个 seat 当主，UI 可一键移交 |
-| D3 | 部署形态 | A 单机本地；B 局域网多机 | **A 起步**，协议层预留 relay |
-| D4 | 子 Agent 之间是否直接通信 | A 仅星型（主↔子）；B 全网状 | **A 起步**，B 留到 M3 |
-| D5 | 前端形态 | A 浏览器 localhost；B 桌面 App | **A 起步**，M3 再评估 Tauri 打包 |
+| # | 决策 | 结论（2026-10-31 锁定） |
+| --- | --- | --- |
+| D1 | Hermes 指哪个项目 | ✅ NousResearch/hermes-agent（MIT，Python）。原生 ACP：`hermes acp` |
+| D2 | 主 Agent 的归属 | ✅ 随时可移交。任一 seat 都能被提升为主，UI 一键换帅；主身份是 `mesh 元数据`，不是 harness 属性 |
+| D3 | 部署形态 | ✅ 单机本地。协议层保留 relay 抽象（`transport: local | remote`），M2 再接局域网 |
+| D4 | 子 Agent 通信拓扑 | ✅ 星型（主↔子）。任务图只允许单一根节点；网状留到 M3 |
+| D5 | 前端形态 | ✅ 浏览器 localhost 起步（`npx orbit-mesh`），M3 评估 Tauri |
+
+> **D2 的实现含义**：主 Agent 不是"某个 harness 的某种模式"，而是 seat 上的一个标记位 `role: "lead" | "worker"`。
+> mesh 只给 lead 注入 `mesh.delegate` 等编排工具；移交 = 改标记 + 重新注入工具，会话本身不变。
+> 这也意味着同一时刻可以有多个 lead（多线程指挥），UI 用不同颜色的"指挥棒"图标区分——v1 先限制为单 lead，避免歧义。
 
 ---
 

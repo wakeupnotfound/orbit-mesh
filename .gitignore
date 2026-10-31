@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.npm-cache/
+.pnpm-store/
+.tmp-probe/
+*.log
+.DS_Store
+*.tsbuildinfo
+.env
+.orbit/
