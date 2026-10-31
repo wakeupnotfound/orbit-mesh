@@ -3,10 +3,17 @@ import type { SeatSpec } from "./types.js";
 
 function formatContextValue(val: unknown): string {
   if (val === undefined || val === null) return "无";
-  if (typeof val === "object") {
-    return JSON.stringify(val);
-  }
-  return String(val);
+  const str = typeof val === "object" ? JSON.stringify(val) : String(val);
+
+  // P2-4: Sanitize against markdown header / section injection:
+  // Indent subsequent lines and escape leading '#' so malicious context cannot inject top-level headers.
+  return str
+    .split("\n")
+    .map((line, idx) => {
+      const escaped = line.replace(/^(#+)/, "\\$1");
+      return idx === 0 ? escaped : `  ${escaped}`;
+    })
+    .join("\n");
 }
 
 export function renderPrompt(task: TaskEnvelope, seat: SeatSpec): string {

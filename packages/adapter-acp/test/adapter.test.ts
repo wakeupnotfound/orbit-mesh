@@ -257,4 +257,108 @@ describe("AcpAdapter (A5)", () => {
 
     await adapter.dispose(seatHandle);
   });
+
+  it("P2-1: dispose during in-flight run deterministically emits run.finished(cancelled) and settles done", async () => {
+    const adapter = new AcpAdapter(createProfile("session"));
+    const events: AgentEvent[] = [];
+    adapter.onEvent((e) => events.push(e));
+
+    const seatHandle = await adapter.createSeat({
+      seatId: "agent://codex/worker-1",
+      harness: "codex",
+      cwd: process.cwd(),
+    });
+
+    const task: TaskEnvelope = TaskEnvelopeSchema.parse({
+      taskId: "tsk_dispose_01",
+      from: "agent://codex/lead",
+      to: "agent://codex/worker-1",
+      intent: "delegate",
+      goal: "SLOW prompt",
+      createdAt: new Date().toISOString(),
+    });
+
+    const runHandle = await adapter.submit(seatHandle, task);
+
+    // Wait a brief tick for prompt to start and some events to arrive
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Dispose while run is active
+    await adapter.dispose(seatHandle);
+
+    const outcome = await runHandle.done;
+    expect(outcome.status).toBe("cancelled");
+    expect(outcome.error).toBe("Seat disposed");
+
+    // Exactly one run.finished event with status cancelled
+    const finishedEvents = events.filter((e) => e.type === "run.finished");
+    expect(finishedEvents.length).toBe(1);
+    expect(finishedEvents[0]).toMatchObject({
+      type: "run.finished",
+      status: "cancelled",
+    });
+  });
+
+  it("P2-2: eventCount reflects actual delivered event count on crash and dispose", async () => {
+    const adapter = new AcpAdapter(createProfile("session"));
+    const events: AgentEvent[] = [];
+    adapter.onEvent((e) => events.push(e));
+
+    const seatHandle = await adapter.createSeat({
+      seatId: "agent://codex/worker-1",
+      harness: "codex",
+      cwd: process.cwd(),
+    });
+
+    const task: TaskEnvelope = TaskEnvelopeSchema.parse({
+      taskId: "tsk_count_01",
+      from: "agent://codex/lead",
+      to: "agent://codex/worker-1",
+      intent: "delegate",
+      goal: "SLOW prompt with updates",
+      createdAt: new Date().toISOString(),
+    });
+
+    const runHandle = await adapter.submit(seatHandle, task);
+
+    // Wait for several updates to be received
+    await new Promise((r) => setTimeout(r, 90));
+
+    await adapter.dispose(seatHandle);
+    const outcome = await runHandle.done;
+
+    // eventCount must not be frozen at 0 or 1
+    expect(outcome.eventCount).toBeGreaterThan(1);
+    // And eventCount should match the events emitted for this run (excluding seat.ready)
+    const runEvents = events.filter((e) => e.type !== "seat.ready");
+    expect(outcome.eventCount).toBe(runEvents.length);
+  });
+
+  it("P2-3: duplicate createSeat with same seatId disposes the old seat process", async () => {
+    const adapter = new AcpAdapter(createProfile("session"));
+
+    const seat1 = await adapter.createSeat({
+      seatId: "agent://codex/reconnect-1",
+      harness: "codex",
+      cwd: process.cwd(),
+    });
+
+    const health1 = await adapter.health(seat1);
+    expect(health1.alive).toBe(true);
+
+    // Creating second seat with same seatId disposes the first
+    const seat2 = await adapter.createSeat({
+      seatId: "agent://codex/reconnect-1",
+      harness: "codex",
+      cwd: process.cwd(),
+    });
+
+    const health2 = await adapter.health(seat2);
+    expect(health2.alive).toBe(true);
+
+    await adapter.dispose(seat2);
+    const healthAfterDispose = await adapter.health(seat2);
+    expect(healthAfterDispose.alive).toBe(false);
+  });
+
 });

@@ -23,6 +23,7 @@ import {
   type SeatHealth,
   type SeatSpec,
 } from "@orbit/adapter-sdk";
+import type { AcpEventTranslator } from "@orbit/adapter-sdk";
 
 export interface HarnessProfile {
   kind: HarnessKind;
@@ -39,9 +40,11 @@ export interface HarnessProfile {
 interface ActiveRun {
   runId: string;
   taskId: string;
+  translator: AcpEventTranslator;
   resolveDone: (outcome: RunOutcome) => void;
   donePromise: Promise<RunOutcome>;
-  eventCount: number;
+  isSettled: boolean;
+  getEventCount: () => number;
 }
 
 interface SeatRecord {
@@ -102,6 +105,12 @@ export class AcpAdapter implements AgentAdapter {
   async createSeat(spec: SeatSpec): Promise<SeatHandle> {
     if (!spec.cwd || !path.isAbsolute(spec.cwd)) {
       throw new SeatCreateError(`cwd must be an absolute path: "${spec.cwd}"`);
+    }
+
+    // P2-3: Cleanly dispose existing seat with same seatId to prevent subprocess leak
+    if (this.seats.has(spec.seatId)) {
+      const existing = this.seats.get(spec.seatId)!;
+      await this.dispose({ spec: existing.spec, handleId: existing.spec.seatId });
     }
 
     let client: AcpClient;
@@ -174,12 +183,14 @@ export class AcpAdapter implements AgentAdapter {
     const runId = `${task.taskId}_${Date.now()}`;
     const promptText = renderPrompt(task, seat.spec);
 
-    let resolveDone!: (outcome: RunOutcome) => void;
+    let rawResolveDone!: (outcome: RunOutcome) => void;
     const donePromise = new Promise<RunOutcome>((resolve) => {
-      resolveDone = resolve;
+      rawResolveDone = resolve;
     });
 
     let eventCount = 0;
+    let isSettled = false;
+
     const binding: RunBinding = {
       runId,
       taskId: task.taskId,
@@ -200,9 +211,16 @@ export class AcpAdapter implements AgentAdapter {
     const activeRun: ActiveRun = {
       runId,
       taskId: task.taskId,
-      resolveDone,
+      translator,
+      resolveDone: (outcome: RunOutcome) => {
+        if (isSettled) return;
+        isSettled = true;
+        activeRun.isSettled = true;
+        rawResolveDone(outcome);
+      },
       donePromise,
-      eventCount,
+      isSettled: false,
+      getEventCount: () => eventCount,
     };
     seat.currentRun = activeRun;
 
@@ -210,6 +228,8 @@ export class AcpAdapter implements AgentAdapter {
     (async () => {
       try {
         const promptRes = await seat.session.prompt(promptText);
+        if (activeRun.isSettled) return;
+
         translator.onPromptResult(promptRes);
 
         const outcomeStatus: RunStatus =
@@ -225,11 +245,13 @@ export class AcpAdapter implements AgentAdapter {
         seat.lastSeenAt = new Date().toISOString();
         seat.currentRun = null;
 
-        resolveDone({
+        activeRun.resolveDone({
           status: outcomeStatus,
-          eventCount,
+          eventCount: activeRun.getEventCount(),
         });
       } catch (err: unknown) {
+        if (activeRun.isSettled) return;
+
         const msg = err instanceof Error ? err.message : String(err);
         if (!translator.finished) {
           translator.onError(err instanceof Error ? err : new Error(msg));
@@ -239,10 +261,10 @@ export class AcpAdapter implements AgentAdapter {
         seat.lastSeenAt = new Date().toISOString();
         seat.currentRun = null;
 
-        resolveDone({
+        activeRun.resolveDone({
           status: "failed",
           error: msg,
-          eventCount,
+          eventCount: activeRun.getEventCount(),
         });
       }
     })();
@@ -262,19 +284,20 @@ export class AcpAdapter implements AgentAdapter {
     }
 
     if (seat.currentRun && seat.currentRun.runId === run.runId) {
+      const active = seat.currentRun;
       seat.session.cancel();
       // Wait for done promise to settle, with 5s fallback
       let timer: NodeJS.Timeout;
       const timeoutPromise = new Promise<void>((resolve) => {
         timer = setTimeout(() => {
-          if (seat.currentRun && seat.currentRun.runId === run.runId) {
+          if (!active.isSettled) {
             seat.status = "idle";
-            const runRef = seat.currentRun;
             seat.currentRun = null;
-            runRef.resolveDone({
+            active.translator.onCancelled(reason);
+            active.resolveDone({
               status: "cancelled",
               error: reason,
-              eventCount: runRef.eventCount,
+              eventCount: active.getEventCount(),
             });
           }
           resolve();
@@ -313,14 +336,15 @@ export class AcpAdapter implements AgentAdapter {
     seat.status = "offline";
     this.seats.delete(seatHandle.spec.seatId);
 
-    // If there is an active run, settle it immediately
+    // P2-1: If there is an active run, cancel translator FIRST, then resolve done
     if (seat.currentRun) {
       const active = seat.currentRun;
       seat.currentRun = null;
+      active.translator.onCancelled("Seat disposed");
       active.resolveDone({
         status: "cancelled",
         error: "Seat disposed",
-        eventCount: active.eventCount,
+        eventCount: active.getEventCount(),
       });
     }
 
@@ -341,10 +365,13 @@ export class AcpAdapter implements AgentAdapter {
     if (seat.currentRun) {
       const active = seat.currentRun;
       seat.currentRun = null;
+      active.translator.onError(
+        info.error || new Error(`Process exited with code ${info.code}`)
+      );
       active.resolveDone({
         status: "failed",
         error: info.error?.message || `Process exited with code ${info.code}`,
-        eventCount: active.eventCount,
+        eventCount: active.getEventCount(),
       });
     }
 
