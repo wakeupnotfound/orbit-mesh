@@ -7,6 +7,7 @@ export class SeatRegistry {
   private readonly adapters = new Map<string, AgentAdapter>();
   private readonly seats = new Map<string, SeatEntry>();
   private currentLeadSeatId?: string;
+  onSeatChange?: (seat: SeatEntry) => void;
 
   registerAdapter(adapterId: string, adapter: AgentAdapter): void {
     this.adapters.set(adapterId, adapter);
@@ -20,7 +21,22 @@ export class SeatRegistry {
     this.seats.set(entry.seatId, entry);
     if (entry.role === "lead") {
       this.setRole(entry.seatId, "lead");
+    } else {
+      this.onSeatChange?.(entry);
     }
+  }
+
+  removeSeat(seatId: string): boolean {
+    const seat = this.seats.get(seatId);
+    if (!seat) return false;
+    if (this.currentLeadSeatId === seatId) {
+      this.currentLeadSeatId = undefined;
+    }
+    const deleted = this.seats.delete(seatId);
+    if (deleted && this.onSeatChange) {
+      this.onSeatChange({ ...seat, status: "offline" });
+    }
+    return deleted;
   }
 
   get(seatId: string): SeatEntry | undefined {
@@ -55,6 +71,13 @@ export class SeatRegistry {
       }
       seat.role = "lead";
       this.currentLeadSeatId = seatId;
+      if (this.onSeatChange) {
+        if (prev && prev !== seatId) {
+          const prevSeat = this.seats.get(prev);
+          if (prevSeat) this.onSeatChange(prevSeat);
+        }
+        this.onSeatChange(seat);
+      }
       return { previousLead: prev, newLead: seatId };
     } else {
       seat.role = "worker";
@@ -62,6 +85,7 @@ export class SeatRegistry {
       if (this.currentLeadSeatId === seatId) {
         this.currentLeadSeatId = undefined;
       }
+      this.onSeatChange?.(seat);
       return { previousLead: prev, newLead: undefined };
     }
   }
@@ -71,6 +95,7 @@ export class SeatRegistry {
     if (seat) {
       seat.status = status;
       seat.lastSeenAt = new Date().toISOString();
+      this.onSeatChange?.(seat);
     }
   }
 

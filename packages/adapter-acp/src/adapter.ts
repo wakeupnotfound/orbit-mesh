@@ -183,6 +183,7 @@ export class AcpAdapter implements AgentAdapter {
     return {
       spec,
       handleId: spec.seatId,
+      agentInfo: client.info.agentInfo,
     };
   }
 

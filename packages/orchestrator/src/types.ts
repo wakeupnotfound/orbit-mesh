@@ -19,6 +19,10 @@ export interface SeatEntry {
   status: SeatStatus;
   lastSeenAt: string;
   capabilities?: HarnessCapabilities;
+  agentName?: string;
+  agentVersion?: string;
+  label?: string;
+  cwd?: string;
 }
 
 export type TaskState =

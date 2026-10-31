@@ -133,6 +133,10 @@ export class DshAdapter implements AgentAdapter {
     return {
       spec,
       handleId: spec.seatId,
+      agentInfo: {
+        name: "DeepSeek Harness",
+        version: "0.1.0",
+      },
     };
   }
 

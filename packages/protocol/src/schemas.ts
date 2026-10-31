@@ -150,6 +150,8 @@ export const SeatViewSchema = z.object({
   status: SeatStatusSchema,
   label: z.string().optional(),
   cwd: z.string().optional(),
+  agentName: z.string().optional(),
+  agentVersion: z.string().optional(),
 });
 export type SeatView = z.infer<typeof SeatViewSchema>;
 

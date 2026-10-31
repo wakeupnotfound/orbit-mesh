@@ -4,10 +4,12 @@ import { existsSync, readFileSync } from "node:fs";
 import type {
   Dispatcher,
   EventBus,
+  SeatEntry,
   SeatRegistry,
   TaskRecord,
   TaskRouter,
 } from "@orbit/orchestrator";
+import type { OrbitConfig } from "./config.js";
 import { toSeatView } from "./views.js";
 
 export interface HttpContext {
@@ -17,6 +19,8 @@ export interface HttpContext {
   bus: EventBus;
   token: string;
   webDistPath: string;
+  config: OrbitConfig;
+  availableHarnesses?: Set<string>;
 }
 
 export function setupHttpRoutes(
@@ -30,7 +34,7 @@ export function setupHttpRoutes(
     const provided =
       query?.t ||
       (typeof authHeader === "string"
-        ? authHeader.replace(/^Bearers+/i, "")
+        ? authHeader.replace(/^Bearer\s+/i, "")
         : undefined);
 
     if (provided !== ctx.token) {
@@ -46,6 +50,7 @@ export function setupHttpRoutes(
       token: ctx.token,
       wsPath: `/ws?t=${ctx.token}`,
       seats: ctx.registry.list().map(toSeatView),
+      harnesses: Array.from(ctx.availableHarnesses || []),
     };
   });
 
@@ -109,33 +114,178 @@ export function setupHttpRoutes(
       };
       ctx.router.registerTaskRecord(record);
 
-      const runHandle = await ctx.dispatcher.submit(record);
+      await ctx.dispatcher.submit(record);
 
-      return {
+      reply.status(202).send({
         taskId: envelope.taskId,
-        runId: runHandle.runId,
         state: "queued",
-      };
+      });
     } catch (err: any) {
       reply.status(500).send({ error: err.message });
     }
   });
 
-  // 4. Static fallback to index.html for SPA client-side routing
-  if (existsSync(ctx.webDistPath)) {
-    const indexPath = path.join(ctx.webDistPath, "index.html");
-    if (existsSync(indexPath)) {
-      server.setNotFoundHandler((req, reply) => {
-        if (
-          req.url.startsWith("/api") ||
-          req.url.startsWith("/mcp") ||
-          req.url.startsWith("/ws")
-        ) {
-          reply.status(404).send({ error: "Not found" });
-          return;
-        }
-        reply.type("text/html").send(readFileSync(indexPath, "utf8"));
-      });
+  // 4. GET /api/harnesses (unauthenticated)
+  server.get("/api/harnesses", async () => {
+    return {
+      harnesses: Array.from(ctx.availableHarnesses || []),
+    };
+  });
+
+  // 5. POST /api/seats (authenticated)
+  server.post("/api/seats", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+
+    const body = req.body as {
+      seatId?: string;
+      harness?: string;
+      cwd?: string;
+      role?: "lead" | "worker";
+      label?: string;
+    };
+
+    if (!body?.seatId || !body?.harness) {
+      reply.status(400).send({ error: "Missing required seatId or harness" });
+      return;
     }
+
+    const adapter = ctx.registry.getAdapter(body.harness);
+    if (!adapter) {
+      reply.status(400).send({ error: `Adapter for harness "${body.harness}" not available` });
+      return;
+    }
+
+    const role = body.role || "worker";
+    const isLead = role === "lead";
+    const cwd = body.cwd || process.cwd();
+    const serverHost = ctx.config.server.host;
+    const serverPort = ctx.config.server.port;
+    const mcpUrl = `http://${serverHost}:${serverPort}/mcp?seat=${encodeURIComponent(body.seatId)}&t=${ctx.token}`;
+    const mcpServers = isLead
+      ? [
+          {
+            type: "http" as const,
+            name: "orbit-mesh",
+            url: mcpUrl,
+            headers: [],
+          },
+        ]
+      : undefined;
+
+    try {
+      const handle = await adapter.createSeat({
+        seatId: body.seatId,
+        harness: body.harness as any,
+        cwd,
+        label: body.label || body.seatId.split("/").pop(),
+        role,
+        mcpServers,
+      });
+
+      const entry: SeatEntry = {
+        seatId: body.seatId,
+        harness: body.harness as any,
+        role,
+        adapterId: body.harness,
+        handle,
+        status: "idle",
+        lastSeenAt: new Date().toISOString(),
+        agentName: handle.agentInfo?.name,
+        agentVersion: handle.agentInfo?.version,
+        label: body.label,
+        cwd,
+      };
+
+      ctx.registry.addSeat(entry);
+      reply.status(201).send(toSeatView(entry));
+    } catch (err: any) {
+      reply.status(500).send({ error: `Failed to create seat: ${err.message}` });
+    }
+  });
+
+  // 6. PATCH /api/seats/:id (authenticated)
+  server.patch("/api/seats/:id", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+
+    const { id } = req.params as { id: string };
+    const decodedId = decodeURIComponent(id);
+    const body = req.body as { role?: "lead" | "worker" };
+
+    if (!body?.role || (body.role !== "lead" && body.role !== "worker")) {
+      reply.status(400).send({ error: 'Role must be "lead" or "worker"' });
+      return;
+    }
+
+    const seat = ctx.registry.get(decodedId);
+    if (!seat) {
+      reply.status(404).send({ error: `Seat ${decodedId} not found` });
+      return;
+    }
+
+    const res = ctx.registry.setRole(decodedId, body.role);
+    reply.send({ ok: true, previousLead: res.previousLead, newLead: res.newLead });
+  });
+
+  // 7. POST /api/leader (authenticated)
+  server.post("/api/leader", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+
+    const body = req.body as { seatId?: string };
+    if (!body?.seatId) {
+      reply.status(400).send({ error: "Missing seatId in body" });
+      return;
+    }
+
+    const seat = ctx.registry.get(body.seatId);
+    if (!seat) {
+      reply.status(404).send({ error: `Seat ${body.seatId} not found` });
+      return;
+    }
+
+    const res = ctx.registry.setRole(body.seatId, "lead");
+    reply.send({ ok: true, previousLead: res.previousLead, newLead: res.newLead });
+  });
+
+  // 8. DELETE /api/seats/:id (authenticated)
+  server.delete("/api/seats/:id", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+
+    const { id } = req.params as { id: string };
+    const decodedId = decodeURIComponent(id);
+
+    const seat = ctx.registry.get(decodedId);
+    if (!seat) {
+      reply.status(404).send({ error: `Seat ${decodedId} not found` });
+      return;
+    }
+
+    if (seat.status === "working") {
+      reply.status(409).send({ error: `Cannot remove seat ${decodedId} while it is working` });
+      return;
+    }
+
+    const adapter = ctx.registry.getAdapter(seat.adapterId);
+    if (adapter) {
+      await adapter.dispose(seat.handle).catch(() => {});
+    }
+
+    ctx.registry.removeSeat(decodedId);
+    reply.send({ ok: true, deleted: decodedId });
+  });
+
+  // Fallback for single-page app
+  const indexPath = path.join(ctx.webDistPath, "index.html");
+  if (existsSync(indexPath)) {
+    server.setNotFoundHandler((req, reply) => {
+      if (
+        req.url.startsWith("/api") ||
+        req.url.startsWith("/mcp") ||
+        req.url.startsWith("/ws")
+      ) {
+        reply.status(404).send({ error: "Not found" });
+        return;
+      }
+      reply.type("text/html").send(readFileSync(indexPath, "utf8"));
+    });
   }
 }

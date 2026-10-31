@@ -82,6 +82,8 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     config,
   });
 
+  const availableHarnesses = new Set<string>();
+
   setupHttpRoutes(server, {
     registry,
     router,
@@ -89,6 +91,8 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     bus,
     token,
     webDistPath,
+    config,
+    availableHarnesses,
   });
 
   // Serve static web app if dist directory exists
@@ -158,7 +162,6 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   }
 
   // 2. probe() each harness
-  const availableHarnesses = new Set<string>();
   for (const [harnessName, adapter] of adapters.entries()) {
     try {
       const caps = await adapter.probe();
@@ -226,6 +229,21 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       });
 
       entry.handle = handle;
+      entry.agentName = handle.agentInfo?.name;
+      entry.agentVersion = handle.agentInfo?.version;
+      entry.label = seatCfg.label;
+      entry.cwd = seatCfg.cwd;
+
+      if (
+        handle.agentInfo?.name &&
+        !handle.agentInfo.name.toLowerCase().includes(seatCfg.harness.toLowerCase())
+      ) {
+        if (opts.logger !== false) {
+          console.warn(
+            `[${seatCfg.harness}] Agent name "${handle.agentInfo.name}" differs from configured harness "${seatCfg.harness}"`
+          );
+        }
+      }
 
       if (opts.logger !== false) {
         console.log(`[${seatCfg.harness}] Seat ${seatCfg.seatId} created and registered (role: ${seatCfg.role})`);

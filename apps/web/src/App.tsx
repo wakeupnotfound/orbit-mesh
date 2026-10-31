@@ -122,6 +122,66 @@ export const App: React.FC = () => {
     });
   };
 
+  const [availableHarnesses, setAvailableHarnesses] = useState<string[]>([
+    "claude-code",
+    "dsh",
+  ]);
+
+  useEffect(() => {
+    // Fetch available harnesses on load
+    fetch("/api/bootstrap")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.harnesses && Array.isArray(data.harnesses) && data.harnesses.length > 0) {
+          setAvailableHarnesses(data.harnesses);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleAddSeat = async (seat: {
+    seatId: string;
+    harness: string;
+    cwd: string;
+    role: "lead" | "worker";
+    label?: string;
+  }) => {
+    const token = urlToken || "auto";
+    const res = await fetch(`/api/seats?t=${token}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(seat),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: "添加座位失败" }));
+      throw new Error(err.error || "添加座位失败");
+    }
+  };
+
+  const handleSetRole = async (seatId: string, role: "lead" | "worker") => {
+    const token = urlToken || "auto";
+    const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}?t=${token}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: "切换角色失败" }));
+      throw new Error(err.error || "切换角色失败");
+    }
+  };
+
+  const handleRemoveSeat = async (seatId: string) => {
+    const token = urlToken || "auto";
+    const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}?t=${token}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: "移除席位失败" }));
+      throw new Error(err.error || "移除席位失败");
+    }
+  };
+
   const handleSendMessage = (text: string) => {
     // P0-2: Immediate local user bubble echo (< 50ms)
     const userMsg: ChatMessage = {
@@ -246,7 +306,13 @@ export const App: React.FC = () => {
 
       {/* Main 3-Column Layout */}
       <main className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
-        <HarnessRail seats={state.seats} />
+        <HarnessRail
+          seats={state.seats}
+          availableHarnesses={availableHarnesses}
+          onAddSeat={handleAddSeat}
+          onSetRole={handleSetRole}
+          onRemoveSeat={handleRemoveSeat}
+        />
         <ChatPanel
           messages={state.messages}
           isSubmitting={state.isSubmitting}

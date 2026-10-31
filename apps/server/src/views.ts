@@ -7,8 +7,10 @@ export function toSeatView(entry: SeatEntry): SeatView {
     harness: entry.harness,
     role: entry.role,
     status: entry.status,
-    label: entry.handle.spec.label,
-    cwd: entry.handle.spec.cwd,
+    label: entry.label ?? entry.handle.spec.label,
+    cwd: entry.cwd ?? entry.handle.spec.cwd,
+    agentName: entry.agentName,
+    agentVersion: entry.agentVersion,
   };
 }
 

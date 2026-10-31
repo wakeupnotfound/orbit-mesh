@@ -53,6 +53,11 @@ export interface RunHandle {
 export interface SeatHandle {
   readonly spec: SeatSpec;
   readonly handleId: string;
+  readonly agentInfo?: {
+    name: string;
+    version?: string;
+    title?: string;
+  };
 }
 
 export interface AgentAdapter {

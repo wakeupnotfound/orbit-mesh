@@ -9,6 +9,7 @@ import {
 import type {
   Dispatcher,
   EventBus,
+  SeatEntry,
   SeatRegistry,
   TaskRecord,
   TaskRouter,
@@ -74,6 +75,17 @@ export function setupWebSocket(
       seq: ctx.bus.lastSeq,
       type: "task",
       payload: toTaskView(task),
+    };
+    broadcastFrame(frame);
+  };
+
+  // P1-1: Broadcast authoritative seat state changes to all clients
+  ctx.registry.onSeatChange = (seat: SeatEntry) => {
+    const frame: ServerFrame = {
+      v: 1,
+      seq: ctx.bus.lastSeq,
+      type: "seat",
+      payload: toSeatView(seat),
     };
     broadcastFrame(frame);
   };
