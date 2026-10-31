@@ -125,7 +125,15 @@ export function setupHttpRoutes(
   if (existsSync(ctx.webDistPath)) {
     const indexPath = path.join(ctx.webDistPath, "index.html");
     if (existsSync(indexPath)) {
-      server.setNotFoundHandler((_req, reply) => {
+      server.setNotFoundHandler((req, reply) => {
+        if (
+          req.url.startsWith("/api") ||
+          req.url.startsWith("/mcp") ||
+          req.url.startsWith("/ws")
+        ) {
+          reply.status(404).send({ error: "Not found" });
+          return;
+        }
         reply.type("text/html").send(readFileSync(indexPath, "utf8"));
       });
     }

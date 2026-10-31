@@ -12,7 +12,11 @@
         "@zed-industries/claude-code-acp"
       ],
       "env": {
-        "CLAUDE_CONFIG_DIR": "/Users/juheng/Documents/AgentProjects/orbit-mesh/.claude-home"
+        "CLAUDE_CONFIG_DIR": "/Users/juheng/Documents/AgentProjects/orbit-mesh/.claude-home",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:8045",
+        "ANTHROPIC_API_KEY": "sk-REDACTED-ROTATE-ME",
+        "ANTHROPIC_MODEL": "claude-sonnet-5-5",
+        "ANTHROPIC_DEFAULT_MODEL": "claude-sonnet-5-5"
       }
     },
     "dsh": {

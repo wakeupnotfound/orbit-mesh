@@ -1,4 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  ListToolsRequestSchema,
+  CallToolRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import type {
   Dispatcher,
   SeatRegistry,
@@ -6,22 +12,26 @@ import type {
   TaskRouter,
 } from "@orbit/orchestrator";
 
+import type { OrbitConfig } from "./config.js";
+
 export interface McpContext {
   registry: SeatRegistry;
   router: TaskRouter;
   dispatcher: Dispatcher;
   token: string;
+  config?: OrbitConfig;
 }
 
-interface JsonRpcRequest {
-  jsonrpc: "2.0";
-  id?: string | number | null;
-  method: string;
-  params?: Record<string, any>;
+interface SeatMcpSession {
+  server: Server;
+  transport: StreamableHTTPServerTransport;
 }
 
 export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
-  server.post("/mcp", async (req: FastifyRequest, reply: FastifyReply) => {
+  // Checkpoint 5: Session management per seat (persistent Server per seat, not re-spawned per request)
+  const seatSessions = new Map<string, SeatMcpSession>();
+
+  server.all("/mcp", async (req: FastifyRequest, reply: FastifyReply) => {
     const query = req.query as { seat?: string; t?: string };
 
     // 1. Token validation
@@ -34,74 +44,39 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
 
     if (providedToken !== ctx.token) {
       reply.status(401).send({
-        jsonrpc: "2.0",
-        error: { code: -32000, message: "Unauthorized: invalid token" },
+        error: "Unauthorized: invalid token",
       });
       return;
     }
 
-    // 2. Caller seat identity bound to URL, never from body
-    if (!query?.seat) {
-      reply.status(400).send({
-        jsonrpc: "2.0",
-        error: { code: -32602, message: "Missing seat parameter in URL" },
-      });
-      return;
-    }
+    // 2. Caller seat identity bound strictly to URL or defaults to lead seat
+    // Fall back to config.seats during seat initialization before createSeat resolves
+    const callerSeat = query?.seat
+      ? ctx.registry.get(query.seat) || ctx.config?.seats.find((s) => s.seatId === query.seat)
+      : ctx.registry.list().find((s) => s.role === "lead") || ctx.config?.seats.find((s) => s.role === "lead");
 
-    const callerSeat = ctx.registry.get(query.seat);
     if (!callerSeat) {
       reply.status(404).send({
-        jsonrpc: "2.0",
-        error: { code: -32004, message: `Seat ${query.seat} not found` },
+        error: `Seat ${query?.seat || "lead"} not found`,
       });
       return;
     }
 
-    const body = req.body as JsonRpcRequest;
-    if (!body || body.jsonrpc !== "2.0") {
-      reply.status(400).send({
-        jsonrpc: "2.0",
-        id: body?.id ?? null,
-        error: { code: -32600, message: "Invalid Request: must be JSON-RPC 2.0" },
-      });
-      return;
-    }
+    const seatKey = callerSeat.seatId;
+    let mcpSession = seatSessions.get(seatKey);
+    if (!mcpSession) {
+      const isLead = callerSeat.role === "lead";
 
-    const isLead = callerSeat.role === "lead";
+      const serverInstance = new Server(
+        { name: "orbit-mesh-mcp", version: "0.1.0" },
+        { capabilities: { tools: {} } }
+      );
 
-    // Handle JSON-RPC methods
-    switch (body.method) {
-      case "initialize": {
-        return {
-          jsonrpc: "2.0",
-          id: body.id,
-          result: {
-            protocolVersion: "2024-11-05",
-            capabilities: {
-              tools: {},
-            },
-            serverInfo: {
-              name: "orbit-mesh-mcp",
-              version: "0.1.0",
-            },
-          },
-        };
-      }
-
-      case "notifications/initialized":
-      case "ping": {
-        return {
-          jsonrpc: "2.0",
-          id: body.id ?? null,
-          result: {},
-        };
-      }
-
-      case "tools/list": {
+      // Register tools/list
+      serverInstance.setRequestHandler(ListToolsRequestSchema, async () => {
         const tools: any[] = [];
 
-        // Worker only gets mesh.status; Lead gets full toolkit
+        // Checkpoint 8: worker seats cannot list or access mesh.delegate
         if (isLead) {
           tools.push({
             name: "mesh.list_agents",
@@ -162,7 +137,6 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
           });
         }
 
-        // Available to both lead and worker
         tools.push({
           name: "mesh.status",
           description:
@@ -179,33 +153,26 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
           },
         });
 
-        return {
-          jsonrpc: "2.0",
-          id: body.id,
-          result: { tools },
-        };
-      }
+        return { tools };
+      });
 
-      case "tools/call": {
-        const toolName = body.params?.name;
-        const args = body.params?.arguments ?? {};
+      // Register tools/call
+      serverInstance.setRequestHandler(CallToolRequestSchema, async (request) => {
+        const toolName = request.params.name;
+        const args = (request.params.arguments || {}) as Record<string, any>;
 
-        // Worker authorization check: worker cannot call delegate or cancel
+        // Checkpoint 8: Authorization check for worker seat calling lead tools
         if (!isLead && (toolName === "mesh.delegate" || toolName === "mesh.cancel")) {
           return {
-            jsonrpc: "2.0",
-            id: body.id,
-            result: {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    error: `Permission denied: seat ${callerSeat.seatId} is a worker and cannot invoke ${toolName}`,
-                  }),
-                },
-              ],
-              isError: true,
-            },
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  error: `Permission denied: seat ${callerSeat.seatId} is a worker and cannot invoke ${toolName}`,
+                }),
+              },
+            ],
+            isError: true,
           };
         }
 
@@ -227,6 +194,7 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
 
             case "mesh.delegate": {
               const from = callerSeat.seatId;
+              // Checkpoint 3: parentTaskId points to lead's current task
               const parentTaskId = ctx.dispatcher.currentTaskOfSeat(from) ?? null;
 
               const envelope = ctx.router.createTask({
@@ -266,7 +234,7 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
                   error: res.error,
                 };
               } catch {
-                // waitMs expired: return running without cancelling the task
+                // Checkpoint 2: waitMs expired returns status running without cancelling task
                 toolResult = {
                   taskId: envelope.taskId,
                   status: "running",
@@ -299,53 +267,46 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
               break;
             }
 
-            default: {
-              return {
-                jsonrpc: "2.0",
-                id: body.id,
-                error: { code: -32601, message: `Method not found: ${toolName}` },
-              };
-            }
+            default:
+              throw new Error(`Tool not found: ${toolName}`);
           }
 
+          // Checkpoint 6: structured response
           return {
-            jsonrpc: "2.0",
-            id: body.id,
-            result: {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify(toolResult, null, 2),
-                },
-              ],
-              isError: false,
-            },
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(toolResult, null, 2),
+              },
+            ],
+            isError: false,
           };
         } catch (err: any) {
-          // Return structured error in content so LLM understands failure
+          // Checkpoint 6: return structured error in content so model understands
           return {
-            jsonrpc: "2.0",
-            id: body.id,
-            result: {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({ error: err.message }, null, 2),
-                },
-              ],
-              isError: true,
-            },
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({ error: err.message }, null, 2),
+              },
+            ],
+            isError: true,
           };
         }
-      }
+      });
 
-      default: {
-        return {
-          jsonrpc: "2.0",
-          id: body.id,
-          error: { code: -32601, message: `Method not found: ${body.method}` },
-        };
-      }
+      const transportInstance = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () =>
+          `orbit-mcp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      });
+
+      await serverInstance.connect(transportInstance);
+      mcpSession = { server: serverInstance, transport: transportInstance };
+      seatSessions.set(seatKey, mcpSession);
     }
+
+    // Delegate HTTP request processing to official StreamableHTTPServerTransport
+    reply.hijack();
+    await mcpSession.transport.handleRequest(req.raw, reply.raw, req.body);
   });
 }

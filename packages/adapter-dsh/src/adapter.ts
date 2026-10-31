@@ -166,15 +166,16 @@ export class DshAdapter implements AgentAdapter {
     };
 
     const bin = this.profile.binPath || this.profile.command || "dsh";
-    const baseArgs = this.profile.args
-      ? [...this.profile.args]
+    const hasCustomArgs = Boolean(this.profile.args && this.profile.args.length > 0);
+    const baseArgs = hasCustomArgs
+      ? [...(this.profile.args || [])]
       : ["--profile", this.profile.profile || "headless", "--json"];
     const args = [...baseArgs];
-    if (seat.sessionRef && !this.profile.args) {
+    if (seat.sessionRef && !hasCustomArgs) {
       args.push("--session-id", seat.sessionRef);
     }
     // P2: Read task from stdin using '-' to prevent leaking prompt into ps aux
-    if (!this.profile.args) {
+    if (!hasCustomArgs) {
       args.push("-");
     }
 

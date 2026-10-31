@@ -20,28 +20,17 @@ async function main() {
     }
   }
 
-  const instance = await bootServer({ configPath, logger: true });
-
-  const host = hostOverride ?? instance.config.server.host;
-  let port = portOverride ?? instance.config.server.port;
-
-  try {
-    await instance.server.listen({ host, port });
-  } catch (err: any) {
-    if (err.code === "EADDRINUSE") {
-      console.warn(`[server] Port ${port} is in use, attempting fallback to ${port + 1}...`);
-      port = port + 1;
-      await instance.server.listen({ host, port });
-    } else {
-      throw err;
-    }
-  }
-
-  const effectiveUrl = `http://${host}:${port}/?t=${instance.token}`;
+  const instance = await bootServer({
+    configPath,
+    logger: true,
+    autoListen: true,
+    portOverride,
+    hostOverride,
+  });
 
   console.log("==================================================");
   console.log("  ORBIT MESH SERVER STARTED");
-  console.log(`  Console URL: ${effectiveUrl}`);
+  console.log(`  Console URL: ${instance.url}`);
   console.log("==================================================");
 
   let isStopping = false;

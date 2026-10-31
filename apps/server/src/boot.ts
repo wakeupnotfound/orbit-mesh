@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import fastify, { type FastifyInstance } from "fastify";
 import fastifyWebsocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
-import { pino } from "pino";
 import path from "node:path";
 import { existsSync } from "node:fs";
 
@@ -15,7 +14,6 @@ import {
   SeatRegistry,
   TaskRouter,
   type SeatEntry,
-  type TaskRecord,
 } from "@orbit/orchestrator";
 import type { HarnessKind } from "@orbit/protocol";
 
@@ -23,13 +21,15 @@ import { loadConfig, type OrbitConfig } from "./config.js";
 import { setupWebSocket } from "./ws.js";
 import { setupHttpRoutes } from "./http.js";
 import { setupMcp } from "./mcp.js";
-import { toSeatView } from "./views.js";
 
 export interface BootOptions {
   config?: OrbitConfig;
   configPath?: string;
   adaptersOverride?: Map<string, AgentAdapter>;
   logger?: boolean;
+  autoListen?: boolean;
+  portOverride?: number;
+  hostOverride?: string;
 }
 
 export interface OrbitServerInstance {
@@ -51,20 +51,77 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       ? randomBytes(16).toString("hex")
       : config.server.token;
 
-  const logger = pino({
-    level: opts.logger === false ? "silent" : "info",
-    serializers: {
-      req: (req) => ({
-        method: req.method,
-        url: req.url,
-      }),
-    },
-  });
-
   const bus = new EventBus(1000);
   const registry = new SeatRegistry();
   const router = new TaskRouter(registry);
   const dispatcher = new Dispatcher(registry, bus, config.dispatcher);
+
+  // Build Fastify Server
+  const server = fastify({
+    logger: opts.logger !== false,
+  });
+
+  await server.register(fastifyWebsocket);
+
+  const webDistPath = path.resolve(process.cwd(), "apps/web/dist");
+
+  // Setup WS, HTTP, and MCP routes FIRST so they take precedence over static file serving
+  setupWebSocket(server, {
+    bus,
+    registry,
+    router,
+    dispatcher,
+    token,
+  });
+
+  setupMcp(server, {
+    registry,
+    router,
+    dispatcher,
+    token,
+    config,
+  });
+
+  setupHttpRoutes(server, {
+    registry,
+    router,
+    dispatcher,
+    bus,
+    token,
+    webDistPath,
+  });
+
+  // Serve static web app if dist directory exists
+  if (existsSync(webDistPath)) {
+    await server.register(fastifyStatic, {
+      root: webDistPath,
+      prefix: "/",
+      wildcard: false,
+    });
+  }
+
+  // Listen BEFORE creating seats so /mcp endpoint is live for ACP agents
+  let effectiveHost = opts.hostOverride ?? config.server.host;
+  let effectivePort = opts.portOverride ?? config.server.port;
+
+  if (opts.autoListen) {
+    try {
+      await server.listen({ host: effectiveHost, port: effectivePort });
+    } catch (err: any) {
+      if (err.code === "EADDRINUSE") {
+        effectivePort = effectivePort + 1;
+        await server.listen({ host: effectiveHost, port: effectivePort });
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const effectiveAddress = server.server?.address();
+  const actualPort =
+    effectiveAddress && typeof effectiveAddress === "object"
+      ? effectiveAddress.port
+      : effectivePort;
 
   // 1. Build adapters
   const adapters = new Map<string, AgentAdapter>();
@@ -100,15 +157,19 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     }
   }
 
-  // 2. probe() each harness - fail gracefully without blocking startup
+  // 2. probe() each harness
   const availableHarnesses = new Set<string>();
   for (const [harnessName, adapter] of adapters.entries()) {
     try {
       const caps = await adapter.probe();
       availableHarnesses.add(harnessName);
-      logger.info({ harness: harnessName, caps }, "Harness probed successfully");
+      if (opts.logger !== false) {
+        console.log(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
+      }
     } catch (err: any) {
-      logger.warn({ harness: harnessName, error: err.message }, "Harness unavailable; skipping");
+      if (opts.logger !== false) {
+        console.warn(`[${harnessName}] Harness unavailable: ${err.message}; skipping`);
+      }
     }
   }
 
@@ -116,7 +177,6 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   for (const seatCfg of config.seats) {
     const adapter = adapters.get(seatCfg.harness);
     if (!adapter || !availableHarnesses.has(seatCfg.harness)) {
-      logger.warn({ seatId: seatCfg.seatId, harness: seatCfg.harness }, "Seat harness unavailable; registered as offline");
       registry.addSeat({
         seatId: seatCfg.seatId,
         harness: seatCfg.harness,
@@ -131,7 +191,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
 
     try {
       const isLead = seatCfg.role === "lead";
-      const mcpUrl = `http://${config.server.host}:${config.server.port}/mcp?seat=${encodeURIComponent(seatCfg.seatId)}&t=${token}`;
+      const mcpUrl = `http://${effectiveHost}:${actualPort}/mcp?seat=${encodeURIComponent(seatCfg.seatId)}&t=${token}`;
       const mcpServers = isLead
         ? [
             {
@@ -143,6 +203,18 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
           ]
         : undefined;
 
+      // Pre-register so MCP handshake during createSeat finds the seat
+      const entry: SeatEntry = {
+        seatId: seatCfg.seatId,
+        harness: seatCfg.harness,
+        role: seatCfg.role,
+        adapterId: seatCfg.harness,
+        handle: { spec: seatCfg, handleId: seatCfg.seatId },
+        status: "idle",
+        lastSeenAt: new Date().toISOString(),
+      };
+      registry.addSeat(entry);
+
       const handle = await adapter.createSeat({
         seatId: seatCfg.seatId,
         harness: seatCfg.harness,
@@ -153,29 +225,29 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         mcpServers,
       });
 
-      const entry: SeatEntry = {
-        seatId: seatCfg.seatId,
-        harness: seatCfg.harness,
-        role: seatCfg.role,
-        adapterId: seatCfg.harness,
-        handle,
-        status: "idle",
-        lastSeenAt: new Date().toISOString(),
-      };
+      entry.handle = handle;
 
-      registry.addSeat(entry);
-      logger.info({ seatId: seatCfg.seatId, role: seatCfg.role }, "Seat created and registered");
+      if (opts.logger !== false) {
+        console.log(`[${seatCfg.harness}] Seat ${seatCfg.seatId} created and registered (role: ${seatCfg.role})`);
+      }
     } catch (err: any) {
-      logger.warn({ seatId: seatCfg.seatId, error: err.message }, "Failed to create seat; registered as offline");
-      registry.addSeat({
-        seatId: seatCfg.seatId,
-        harness: seatCfg.harness,
-        role: seatCfg.role,
-        adapterId: seatCfg.harness,
-        handle: { spec: seatCfg, handleId: seatCfg.seatId },
-        status: "offline",
-        lastSeenAt: new Date().toISOString(),
-      });
+      if (opts.logger !== false) {
+        console.warn(`[${seatCfg.harness}] Failed to create seat ${seatCfg.seatId}: ${err.message}; registered as offline`);
+      }
+      const existing = registry.get(seatCfg.seatId);
+      if (existing) {
+        existing.status = "offline";
+      } else {
+        registry.addSeat({
+          seatId: seatCfg.seatId,
+          harness: seatCfg.harness,
+          role: seatCfg.role,
+          adapterId: seatCfg.harness,
+          handle: { spec: seatCfg, handleId: seatCfg.seatId },
+          status: "offline",
+          lastSeenAt: new Date().toISOString(),
+        });
+      }
     }
   }
 
@@ -193,70 +265,23 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     return res;
   };
 
-  // Build Fastify Server
-  const server = fastify({
-    logger: opts.logger !== false,
-  });
-
-  await server.register(fastifyWebsocket);
-
-  // Serve static web app if dist directory exists
-  const webDistPath = path.resolve(process.cwd(), "apps/web/dist");
-  if (existsSync(webDistPath)) {
-    await server.register(fastifyStatic, {
-      root: webDistPath,
-      prefix: "/",
-      wildcard: false,
-    });
-  }
-
-  // Setup WS and HTTP routes
-  setupWebSocket(server, {
-    bus,
-    registry,
-    router,
-    dispatcher,
-    token,
-  });
-
-  setupHttpRoutes(server, {
-    registry,
-    router,
-    dispatcher,
-    bus,
-    token,
-    webDistPath,
-  });
-
-  setupMcp(server, {
-    registry,
-    router,
-    dispatcher,
-    token,
-  });
-
   let isShuttingDown = false;
   const shutdown = async (): Promise<void> => {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    logger.info("Graceful shutdown initiated...");
 
-    // 10s watchdog timeout: force kill process if clean shutdown hangs
     const watchdogTimer = setTimeout(() => {
-      logger.error("Shutdown timed out after 10s, forcing exit");
       process.exit(1);
     }, 10_000);
     watchdogTimer.unref();
 
     try {
-      // 1. Cancel active runs by taskId
       for (const task of dispatcher.listTasks()) {
         if (task.state === "queued" || task.state === "running") {
           await dispatcher.cancel(task.envelope.taskId, "Server shutting down");
         }
       }
 
-      // 2. Dispose all seats
       for (const seat of registry.list()) {
         const adapter = registry.getAdapter(seat.adapterId);
         if (adapter) {
@@ -264,17 +289,14 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         }
       }
 
-      // 3. Close Fastify
       await server.close();
       clearTimeout(watchdogTimer);
-      logger.info("Server shutdown completed cleanly");
-    } catch (err: any) {
-      logger.error({ error: err.message }, "Error during shutdown");
+    } catch {
       clearTimeout(watchdogTimer);
     }
   };
 
-  const url = `http://${config.server.host}:${config.server.port}/?t=${token}`;
+  const url = `http://${effectiveHost}:${actualPort}/?t=${token}`;
 
   return {
     server,
