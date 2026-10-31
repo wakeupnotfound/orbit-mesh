@@ -1,7 +1,7 @@
 {
   "server": {
     "host": "127.0.0.1",
-    "port": 53290,
+    "port": 53292,
     "token": "auto"
   },
   "harnesses": {
@@ -12,7 +12,11 @@
         "@zed-industries/codex-acp"
       ]
     },
-    "claude": {
+    "dsh": {
+      "command": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+      "args": []
+    },
+    "claude-code": {
       "command": "npx",
       "args": [
         "-y",
@@ -29,8 +33,15 @@
       "label": "lead-agent"
     },
     {
-      "seatId": "agent://claude/worker-1",
-      "harness": "claude",
+      "seatId": "agent://dsh/worker-1",
+      "harness": "dsh",
+      "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
+      "role": "worker",
+      "label": "dsh-worker"
+    },
+    {
+      "seatId": "agent://claude-code/worker-2",
+      "harness": "claude-code",
       "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
       "role": "worker",
       "label": "claude-worker"

@@ -7,7 +7,7 @@ describe("Server Boot & Config (C1-2, C1-8)", () => {
   it("loads default config cleanly when no file exists", () => {
     const config = loadConfig("/non/existent/orbit.config.json");
     expect(config.server.host).toBe("127.0.0.1");
-    expect(config.server.port).toBe(53290);
+    expect(config.server.port).toBe(53292);
     expect(config.dispatcher.globalConcurrency).toBe(4);
   });
 

@@ -25,12 +25,12 @@ export const OrbitConfigSchema = z.object({
   server: z
     .object({
       host: z.string().default("127.0.0.1"),
-      port: z.number().int().positive().default(53290),
+      port: z.number().int().positive().default(53292),
       token: z.string().default("auto"),
     })
     .default({
       host: "127.0.0.1",
-      port: 53290,
+      port: 53292,
       token: "auto",
     }),
   harnesses: z.record(z.string(), HarnessConfigSchema).default({}),

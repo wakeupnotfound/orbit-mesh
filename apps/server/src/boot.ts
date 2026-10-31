@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 
 import type { AgentAdapter } from "@orbit/adapter-sdk";
 import { AcpAdapter } from "@orbit/adapter-acp";
+import { DshAdapter } from "@orbit/adapter-dsh";
 import {
   Dispatcher,
   EventBus,
@@ -76,15 +77,26 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     }
   } else {
     for (const [harnessName, hConfig] of Object.entries(config.harnesses)) {
-      const adapter = new AcpAdapter({
-        kind: harnessName as HarnessKind,
-        command: hConfig.command,
-        args: hConfig.args,
-        env: hConfig.env,
-      });
-      adapters.set(harnessName, adapter);
-      registry.registerAdapter(harnessName, adapter);
-      adapter.onEvent((event) => bus.emit(event));
+      if (harnessName === "dsh") {
+        const adapter = new DshAdapter({
+          binPath: hConfig.command,
+          args: hConfig.args,
+          env: hConfig.env,
+        });
+        adapters.set(harnessName, adapter);
+        registry.registerAdapter(harnessName, adapter);
+        adapter.onEvent((event) => bus.emit(event));
+      } else {
+        const adapter = new AcpAdapter({
+          kind: harnessName as HarnessKind,
+          command: hConfig.command,
+          args: hConfig.args,
+          env: hConfig.env,
+        });
+        adapters.set(harnessName, adapter);
+        registry.registerAdapter(harnessName, adapter);
+        adapter.onEvent((event) => bus.emit(event));
+      }
     }
   }
 
