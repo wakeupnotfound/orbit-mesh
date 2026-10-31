@@ -1,0 +1,245 @@
+import React, { useEffect, useRef, useState } from "react";
+import type { ChatMessage } from "../state/reduce.js";
+
+interface ChatPanelProps {
+  messages: ChatMessage[];
+  onSendMessage?: (text: string) => void;
+}
+
+export const ChatPanel: React.FC<ChatPanelProps> = ({
+  messages,
+  onSendMessage,
+}) => {
+  const [inputText, setInputText] = useState("");
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const userScrolledUpRef = useRef(false);
+
+  const handleScroll = () => {
+    if (!scrollRef.current) return;
+    const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
+    // If distance from bottom > 40px, user has scrolled up
+    const isAtBottom = scrollHeight - scrollTop - clientHeight < 40;
+    userScrolledUpRef.current = !isAtBottom;
+  };
+
+  useEffect(() => {
+    if (scrollRef.current && !userScrolledUpRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputText.trim()) return;
+    onSendMessage?.(inputText);
+    setInputText("");
+    userScrolledUpRef.current = false;
+  };
+
+  return (
+    <section className="flex-1 flex flex-col h-full bg-[#0B0E14] relative overflow-hidden">
+      {/* Header */}
+      <div className="h-12 border-b border-[#1E2430] bg-[#12161F]/60 backdrop-blur px-6 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="w-2 h-2 rounded-full bg-[#3B82F6] shadow-[0_0_8px_rgba(59,130,246,0.6)]" />
+          <h1 className="text-xs font-semibold uppercase tracking-wider text-[#E1E4EA]">
+            Lead Console & Event Stream
+          </h1>
+        </div>
+        <div className="text-[11px] font-mono text-[#555F71]">
+          channel: <span className="text-[#10B981]">active</span>
+        </div>
+      </div>
+
+      {/* Message stream */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto p-6 space-y-4"
+      >
+        {messages.length === 0 ? (
+          <div className="h-full flex items-center justify-center text-xs text-[#555F71] font-mono">
+            Waiting for session events...
+          </div>
+        ) : (
+          messages.map((msg) => <MessageBubble key={msg.id} msg={msg} />)
+        )}
+      </div>
+
+      {/* Input box */}
+      <div className="p-4 border-t border-[#1E2430] bg-[#12161F]/40 shrink-0">
+        <form onSubmit={handleSubmit} className="flex gap-2">
+          <input
+            type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder="向主 Agent 提交指令或补充上下文..."
+            className="flex-1 bg-[#181E29] border border-[#1E2430] rounded-lg px-4 py-2.5 text-xs text-[#E1E4EA] placeholder-[#555F71] focus:outline-none focus:border-[#3B82F6] transition-colors"
+          />
+          <button
+            type="submit"
+            className="px-4 py-2.5 bg-[#3B82F6] hover:bg-[#2563EB] text-white text-xs font-medium rounded-lg transition-colors cursor-pointer"
+          >
+            发送
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+};
+
+const MessageBubble: React.FC<{ msg: ChatMessage }> = ({ msg }) => {
+  const [thoughtOpen, setThoughtOpen] = useState(false);
+  const [toolOpen, setToolOpen] = useState(false);
+
+  if (msg.channel === "thought") {
+    return (
+      <div className="rounded-lg border border-[#1E2430] bg-[#12161F]/40 text-xs overflow-hidden">
+        <button
+          onClick={() => setThoughtOpen(!thoughtOpen)}
+          className="w-full px-3 py-2 text-left flex items-center justify-between text-[#8D96A5] hover:text-[#E1E4EA] transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2 font-mono text-[11px]">
+            <span className="text-[#F59E0B]">🧠</span> Agent 思考过程
+          </span>
+          <span className="text-[10px] font-mono text-[#555F71]">
+            {thoughtOpen ? "收起" : "展开"}
+          </span>
+        </button>
+        {thoughtOpen && (
+          <div className="px-3 pb-3 pt-1 text-[11px] font-mono text-[#8D96A5] whitespace-pre-wrap border-t border-[#1E2430]/60 bg-[#0B0E14]/30">
+            {msg.text}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (msg.toolCall) {
+    const isOk = msg.toolCall.ok !== false;
+    return (
+      <div className="rounded-lg border border-[#1E2430] bg-[#181E29] text-xs overflow-hidden">
+        <div
+          onClick={() => setToolOpen(!toolOpen)}
+          className="px-3 py-2 flex items-center justify-between cursor-pointer hover:bg-[#1E2430]/40 transition-colors"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#2A364F] text-[#93C5FD]">
+              TOOL
+            </span>
+            <span className="font-mono text-xs text-[#E1E4EA]">
+              {msg.toolCall.name}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {msg.toolCall.ok !== undefined && (
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                  isOk
+                    ? "bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/30"
+                    : "bg-[#EF4444]/10 text-[#EF4444] border border-[#EF4444]/30"
+                }`}
+              >
+                {isOk ? "SUCCESS" : "FAILED"}
+              </span>
+            )}
+            <span className="text-[10px] text-[#555F71] font-mono">
+              {toolOpen ? "▲" : "▼"}
+            </span>
+          </div>
+        </div>
+
+        {toolOpen && (
+          <div className="p-3 text-[11px] font-mono space-y-2 border-t border-[#1E2430] bg-[#0B0E14]/40">
+            <div>
+              <span className="text-[#555F71]">Input:</span>
+              <pre className="text-[#8D96A5] mt-1 overflow-x-auto">
+                {JSON.stringify(msg.toolCall.input, null, 2)}
+              </pre>
+            </div>
+            {msg.toolCall.output !== undefined && (
+              <div>
+                <span className="text-[#555F71]">Output:</span>
+                <pre
+                  className={`mt-1 overflow-x-auto ${
+                    isOk ? "text-[#E1E4EA]" : "text-[#EF4444]"
+                  }`}
+                >
+                  {typeof msg.toolCall.output === "string"
+                    ? msg.toolCall.output
+                    : JSON.stringify(msg.toolCall.output, null, 2)}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (msg.report) {
+    return (
+      <div className="rounded-xl border border-[#10B981]/40 bg-[#12161F] p-4 text-xs shadow-[0_0_16px_rgba(16,185,129,0.08)]">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <span className="text-base">📋</span>
+            <span className="font-semibold text-xs uppercase tracking-wider text-[#10B981]">
+              Agent 交付成果回报
+            </span>
+          </div>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#10B981]/20 text-[#10B981] border border-[#10B981]/40 font-bold uppercase">
+            {msg.report.status}
+          </span>
+        </div>
+        <p className="text-[#E1E4EA] text-xs mb-3 leading-relaxed">
+          {msg.report.summary}
+        </p>
+
+        {msg.report.evidence && msg.report.evidence.length > 0 && (
+          <div className="mb-2">
+            <span className="text-[10px] font-mono uppercase text-[#8D96A5] block mb-1">
+              执行依据
+            </span>
+            <ul className="list-disc list-inside space-y-0.5 font-mono text-[11px] text-[#8D96A5]">
+              {msg.report.evidence.map((ev, i) => (
+                <li key={i}>{ev}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {msg.report.artifacts && msg.report.artifacts.length > 0 && (
+          <div>
+            <span className="text-[10px] font-mono uppercase text-[#8D96A5] block mb-1">
+              交付产物
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {msg.report.artifacts.map((art, i) => (
+                <span
+                  key={i}
+                  className="px-2 py-1 rounded bg-[#181E29] border border-[#1E2430] font-mono text-[10px] text-[#93C5FD]"
+                >
+                  📄 {art.path} ({art.kind})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-lg p-3.5 bg-[#181E29] border border-[#1E2430] text-xs text-[#E1E4EA] leading-relaxed max-w-2xl">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <span className="font-mono text-[10px] text-[#8D96A5] uppercase font-bold">
+          {msg.sender}
+        </span>
+        <span className="font-mono text-[10px] text-[#555F71] tabular-nums">
+          {msg.timestamp}
+        </span>
+      </div>
+      <div className="whitespace-pre-wrap">{msg.text}</div>
+    </div>
+  );
+};

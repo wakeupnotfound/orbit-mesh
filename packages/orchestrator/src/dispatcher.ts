@@ -247,18 +247,38 @@ export class Dispatcher {
       return; // Already in terminal state
     }
 
-    const seatId = task.envelope.to;
     const ctx = this.activeRunsByTask.get(task.envelope.taskId);
     if (ctx?.deadlineTimer) {
       clearTimeout(ctx.deadlineTimer);
     }
-    this.activeRunsBySeat.delete(seatId);
+
+    // S3: Do NOT delete activeRunsBySeat here! Seat slot must only be released
+    // when the underlying runHandle.done settles in finally(), preventing premature
+    // dispatch of the next queued task while interrupt is still in progress.
+    // But activeRunsByTask is deleted here so running task count reflects completion.
     this.activeRunsByTask.delete(task.envelope.taskId);
 
     task.state = state;
     task.finishedAt = new Date().toISOString();
     if (error) {
       task.error = error;
+    }
+
+    // S1: If task was cancelled while still queued, resolve its submit() runHandle promise
+    if ((task as any)._resolveRunHandle) {
+      const dummyOutcomeStatus = state === "done" ? "ok" : state;
+      const dummyHandle: RunHandle = {
+        runId: task.runId ?? `${task.envelope.taskId}_unstarted`,
+        taskId: task.envelope.taskId,
+        seatId: task.envelope.to,
+        done: Promise.resolve({
+          status: dummyOutcomeStatus as any,
+          error,
+          eventCount: 0,
+        }),
+      };
+      (task as any)._resolveRunHandle(dummyHandle);
+      delete (task as any)._resolveRunHandle;
     }
 
     const listeners = this.finishListeners.get(task.envelope.taskId);
@@ -292,6 +312,7 @@ export class Dispatcher {
       }
     }
 
+    const waitPromises: Promise<unknown>[] = [];
     for (const id of allToCancel) {
       const t = this.tasks.get(id);
       if (!t) continue;
@@ -309,13 +330,16 @@ export class Dispatcher {
       if (activeCtx) {
         if (activeCtx.deadlineTimer) clearTimeout(activeCtx.deadlineTimer);
         if (activeCtx.adapter && activeCtx.runHandle) {
-          activeCtx.adapter.interrupt(activeCtx.runHandle, reason).catch(() => {});
+          waitPromises.push(
+            activeCtx.adapter.interrupt(activeCtx.runHandle, reason).catch(() => {})
+          );
         }
       }
 
       this.finishTask(t, "cancelled", reason);
     }
 
+    await Promise.all(waitPromises);
     this.schedule();
   }
 

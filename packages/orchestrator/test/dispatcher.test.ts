@@ -221,4 +221,81 @@ describe("Dispatcher (B1-4, B1-5, B1-6, B1-7)", () => {
     expect(laterRes.status).toBe("ok");
     expect(laterRes.resultText).toBe("Background finished");
   });
+
+  it("probe S1: cancelling a queued task resolves submit() promise without hanging", async () => {
+    // globalConcurrency 1: t1 runs, t2 is queued
+    const { dispatcher } = setupEnvironment({ globalConcurrency: 1 });
+
+    const t1 = makeTaskRecord("t_run", "agent://codex/worker-1");
+    const t2 = makeTaskRecord("t_queued", "agent://codex/worker-2");
+
+    dispatcher.submit(t1);
+    const submitPromise2 = dispatcher.submit(t2);
+
+    expect(t2.state).toBe("queued");
+
+    // Cancel t2 while it is still in the queue
+    await dispatcher.cancel("t_queued", "Cancelled in queue");
+
+    // submitPromise2 MUST settle and return a RunHandle
+    const handle2 = await submitPromise2;
+    expect(handle2).toBeDefined();
+    expect(handle2.taskId).toBe("t_queued");
+
+    const outcome2 = await handle2.done;
+    expect(outcome2.status).toBe("cancelled");
+  });
+
+  it("probe S3: slow interrupt does not prematurely free seat slot or kill next queued task with SeatBusyError", async () => {
+    const bus = new EventBus();
+    const registry = new SeatRegistry();
+    // FakeAdapter with a slow interrupt (200ms delay)
+    const adapter = new FakeAdapter("codex", {
+      hang: true,
+      interruptDelayMs: 200,
+    });
+    adapter.onEvent((e) => bus.emit(e));
+    registry.registerAdapter("slow-adapter", adapter);
+
+    registry.addSeat({
+      seatId: "agent://codex/worker-1",
+      harness: "codex",
+      role: "worker",
+      adapterId: "slow-adapter",
+      handle: { spec: { seatId: "agent://codex/worker-1", harness: "codex", cwd: "/tmp" }, handleId: "h1" },
+      status: "idle",
+      lastSeenAt: new Date().toISOString(),
+    });
+
+    const dispatcher = new Dispatcher(registry, bus);
+
+    const taskA = makeTaskRecord("taskA", "agent://codex/worker-1");
+    const taskB = makeTaskRecord("taskB", "agent://codex/worker-1");
+
+    // Submit A (runs and hangs)
+    const handleA = await dispatcher.submit(taskA);
+
+    // Submit B (queued behind A on same seat)
+    const handleBPromise = dispatcher.submit(taskB);
+
+    // Now cancel task A: adapter takes 200ms to interrupt
+    const cancelPromise = dispatcher.cancel("taskA", "User cancelled task A");
+
+    // Once task A's slow interrupt settles, adapter behavior is changed for task B to succeed
+    adapter.behavior = { hang: false, delayMs: 10, resultText: "Task B finished cleanly" };
+
+    await cancelPromise;
+    const outcomeA = await handleA.done;
+    expect(outcomeA.status).toBe("cancelled");
+
+    // Task B must NOT fail with SeatBusyError! It must run to completion!
+    const handleB = await handleBPromise;
+    const outcomeB = await handleB.done;
+    expect(outcomeB.status).toBe("ok");
+
+    const resultB = await dispatcher.awaitResult("taskB");
+    expect(resultB.status).toBe("ok");
+    expect(resultB.resultText).toBe("Task B finished cleanly");
+  });
+
 });

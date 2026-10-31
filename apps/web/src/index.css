@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --canvas: #0B0E14;
+    --panel: #12161F;
+    --subpanel: #181E29;
+    --border: #1E2430;
+    --border-highlight: #2E384D;
+    --text-primary: #E1E4EA;
+    --text-secondary: #8D96A5;
+    --text-muted: #555F71;
+
+    --harness-claude: #F59E0B;
+    --harness-codex: #10B981;
+    --harness-hermes: #EAB308;
+    --harness-dsh: #3B82F6;
+    --harness-openclaw: #F97316;
+    --harness-opencode: #A855F7;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--canvas);
+    color: var(--text-primary);
+  }
+
+  code, kbd, samp, pre {
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 1;
+    box-shadow: 0 0 12px currentColor;
+  }
+}
+
+@keyframes pulse-slow {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-3px); }
+  40%, 80% { transform: translateX(3px); }
+}
+
+@keyframes eq1 { 0%, 100% { height: 4px; } 50% { height: 12px; } }
+@keyframes eq2 { 0%, 100% { height: 10px; } 50% { height: 4px; } }
+@keyframes eq3 { 0%, 100% { height: 6px; } 50% { height: 14px; } }
+
+.animate-breathe {
+  animation: breathe 1.8s ease-in-out infinite;
+}
+
+.animate-pulse-slow {
+  animation: pulse-slow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.animate-shake {
+  animation: shake 180ms ease-in-out;
+}
+
+.eq-bar-1 { animation: eq1 0.8s ease-in-out infinite; }
+.eq-bar-2 { animation: eq2 0.8s ease-in-out 0.2s infinite; }
+.eq-bar-3 { animation: eq3 0.8s ease-in-out 0.4s infinite; }
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #252D3D;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #364259;
+}

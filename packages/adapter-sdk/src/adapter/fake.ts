@@ -18,6 +18,7 @@ import type {
 
 export interface FakeAdapterBehavior {
   delayMs?: number;
+  interruptDelayMs?: number;
   resultText?: string;
   status?: RunStatus;
   error?: string;
@@ -210,6 +211,11 @@ export class FakeAdapter implements AgentAdapter {
 
     if (seat.activeRun && seat.activeRun.runId === run.runId) {
       const active = seat.activeRun;
+
+      if (this.behavior.interruptDelayMs) {
+        await new Promise((r) => setTimeout(r, this.behavior.interruptDelayMs));
+      }
+
       seat.activeRun = null;
       seat.status = "idle";
 
