@@ -1,0 +1,6 @@
+# 手工构造，来源：schema v1
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"quantum_thought_chunk","data":{"matrix":123}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"quantum_thought_chunk","data":{"matrix":456}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"telepathy_update","signal":"alpha"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I am back to normal."}}}}
+{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}

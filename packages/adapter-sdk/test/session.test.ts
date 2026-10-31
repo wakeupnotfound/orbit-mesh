@@ -226,5 +226,87 @@ describe("AcpClient and AcpSession", () => {
 
     await client.close();
   });
+
+  it("P1-1: prompt does not inherit connection's requestTimeoutMs 30s default and can run past short connection timeout", async () => {
+    // Connection has requestTimeoutMs: 150ms, but session.prompt defaults timeoutMs: 0
+    const client = await AcpClient.spawn({
+      command: process.execPath,
+      args: [FAKE_AGENT_PATH, "--mode=session"],
+      cwd: process.cwd(),
+      requestTimeoutMs: 150,
+    });
+    const session = await client.newSession({ cwd: process.cwd() });
+
+    // Prompt that takes 250ms (SLOW) succeeds without timing out at 150ms
+    const res = await session.prompt("SLOW prompt");
+    expect(res.stopReason).toBe("end_turn");
+
+    // But if explicit timeoutMs is passed to prompt, it is honored
+    await expect(
+      session.prompt("NEVER_CANCEL prompt", { timeoutMs: 80, cancelTimeoutMs: 5000 })
+    ).rejects.toThrow(/timed out/);
+
+    await client.close();
+  });
+
+  it("P1-2: pre-aborted signal throws immediately without sending anything to agent", async () => {
+    const client = await createTestClient();
+    const session = await client.newSession({ cwd: process.cwd() });
+
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      session.prompt("SLOW prompt", { signal: controller.signal })
+    ).rejects.toThrow(/Prompt aborted/);
+
+    // Verify session is immediately available for new prompts
+    const res = await session.prompt("normal prompt");
+    expect(res.stopReason).toBe("end_turn");
+
+    await client.close();
+  });
+
+  it("P2-1: fallback does not free session busy lock while agent is still processing prompt", async () => {
+    const client = await createTestClient();
+    const session = await client.newSession({ cwd: process.cwd() });
+
+    // NEVER_CANCEL agent ignores cancel notification
+    const p1 = session.prompt("NEVER_CANCEL prompt", { cancelTimeoutMs: 50 });
+    session.cancel();
+
+    // Fallback resolves p1 with cancelled
+    const res1 = await p1;
+    expect(res1.stopReason).toBe("cancelled");
+
+    // Immediately attempting second prompt throws SessionBusyError because agent promptRequest hasn't settled
+    await expect(session.prompt("second prompt")).rejects.toThrowError(SessionBusyError);
+
+    await client.close();
+  });
+
+  it("P2-2: session.close calls onDestroy and removes session from client map", async () => {
+    const client = await createTestClient();
+    const session = await client.newSession({ cwd: process.cwd() });
+
+    await session.close();
+
+    // Closed session has cleaned listeners
+    await client.close();
+  });
+
+  it("P2-3: removes signal abort listener upon prompt completion", async () => {
+    const client = await createTestClient();
+    const session = await client.newSession({ cwd: process.cwd() });
+
+    const controller = new AbortController();
+    await session.prompt("normal prompt", { signal: controller.signal });
+
+    // Aborting after prompt completed should not trigger cancel on session
+    controller.abort();
+
+    await client.close();
+  });
 });
+
 

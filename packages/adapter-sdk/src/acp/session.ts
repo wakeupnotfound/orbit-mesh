@@ -9,10 +9,15 @@ import type {
   StopReason,
 } from "./types.js";
 
+export interface AcpSessionOptions {
+  permissionTimeoutMs?: number;
+}
+
 export class AcpSession {
   readonly id: string;
   private readonly connection: AcpConnection;
   private readonly onDestroy?: () => void;
+  private readonly options: AcpSessionOptions;
   private isBusy = false;
   private cancelCallback?: () => void;
   private cancelTimer?: NodeJS.Timeout;
@@ -20,10 +25,16 @@ export class AcpSession {
   private readonly updateListeners = new Set<(update: AcpUpdate) => void>();
   private readonly errorListeners = new Set<(err: Error) => void>();
 
-  constructor(id: string, connection: AcpConnection, onDestroy?: () => void) {
+  constructor(
+    id: string,
+    connection: AcpConnection,
+    onDestroy?: () => void,
+    options: AcpSessionOptions = {}
+  ) {
     this.id = id;
     this.connection = connection;
     this.onDestroy = onDestroy;
+    this.options = options;
   }
 
   onUpdate(fn: (update: AcpUpdate) => void): () => void {
@@ -85,7 +96,7 @@ export class AcpSession {
       return { outcome: "cancelled" };
     }
 
-    const timeoutMs = 60_000;
+    const timeoutMs = this.options.permissionTimeoutMs ?? 60_000;
     let timer: NodeJS.Timeout | undefined;
 
     const timeoutPromise = new Promise<PermissionOutcome>((resolve) => {
@@ -119,10 +130,33 @@ export class AcpSession {
     }
   }
 
+  async close(): Promise<void> {
+    try {
+      if (this.connection.alive) {
+        await this.connection
+          .request("session/close", { sessionId: this.id })
+          .catch(() => {});
+      }
+    } finally {
+      this.updateListeners.clear();
+      this.errorListeners.clear();
+      this.onDestroy?.();
+    }
+  }
+
   async prompt(
     input: string | ContentBlock[],
-    opts?: { signal?: AbortSignal; cancelTimeoutMs?: number }
+    opts?: {
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      cancelTimeoutMs?: number;
+    }
   ): Promise<PromptResult> {
+    // P1-2: Pre-aborted signal check - reject immediately without sending anything
+    if (opts?.signal?.aborted) {
+      throw new Error("Prompt aborted");
+    }
+
     if (this.isBusy) {
       throw new SessionBusyError(`Session ${this.id} is busy with another prompt`);
     }
@@ -144,9 +178,13 @@ export class AcpSession {
 
     let abortHandler: (() => void) | undefined;
     let cancelFallbackResolve: ((result: PromptResult) => void) | undefined;
+    let fallbackWon = false;
 
     const fallbackPromise = new Promise<PromptResult>((resolve) => {
-      cancelFallbackResolve = resolve;
+      cancelFallbackResolve = (res) => {
+        fallbackWon = true;
+        resolve(res);
+      };
     });
 
     this.cancelCallback = () => {
@@ -164,32 +202,47 @@ export class AcpSession {
     };
 
     if (opts?.signal) {
-      if (opts.signal.aborted) {
+      abortHandler = () => {
         this.cancel();
-      } else {
-        abortHandler = () => {
-          this.cancel();
-        };
-        opts.signal.addEventListener("abort", abortHandler, { once: true });
-      }
+      };
+      opts.signal.addEventListener("abort", abortHandler, { once: true });
     }
 
-    try {
-      const promptRequest = this.connection.request<{ stopReason: StopReason }>(
-        "session/prompt",
-        {
-          sessionId: this.id,
-          prompt: promptBlocks,
-        }
-      );
+    // P1-1: Default timeoutMs is 0 (no timeout on prompt request)
+    const promptTimeoutMs = opts?.timeoutMs ?? 0;
 
+    const promptRequest = this.connection.request<{ stopReason: StopReason }>(
+      "session/prompt",
+      {
+        sessionId: this.id,
+        prompt: promptBlocks,
+      },
+      {
+        timeoutMs: promptTimeoutMs,
+      }
+    );
+
+    // Prevent unhandled rejection if fallback wins the race and promptRequest later fails when connection exits
+    promptRequest.catch(() => {});
+
+    const wrappedPromptRequest = promptRequest
+      .then((res: any) => ({
+        ...res,
+        stopReason: res.stopReason,
+        updateCount: updatesReceived,
+        durationMs: Date.now() - startTime,
+      }))
+      .catch((err) => {
+        if (fallbackWon) {
+          // If fallback already resolved this prompt, ignore subsequent cancellation/exit rejection
+          return null as any;
+        }
+        throw err;
+      });
+
+    try {
       const result = await Promise.race([
-        promptRequest.then((res: any) => ({
-          ...res,
-          stopReason: res.stopReason,
-          updateCount: updatesReceived,
-          durationMs: Date.now() - startTime,
-        })),
+        wrappedPromptRequest,
         fallbackPromise,
       ]);
 
@@ -204,8 +257,24 @@ export class AcpSession {
         clearTimeout(this.cancelTimer);
         this.cancelTimer = undefined;
       }
+      if (abortHandler && opts?.signal) {
+        opts.signal.removeEventListener("abort", abortHandler);
+      }
       this.cancelCallback = undefined;
-      this.isBusy = false;
+
+      // P2-1: If fallback triggered, keep isBusy until promptRequest actually settles
+      if (fallbackWon) {
+        promptRequest.then(
+          () => {
+            this.isBusy = false;
+          },
+          () => {
+            this.isBusy = false;
+          }
+        );
+      } else {
+        this.isBusy = false;
+      }
     }
   }
 }

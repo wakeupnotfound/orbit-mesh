@@ -104,6 +104,97 @@ describe("AgentEvent", () => {
     });
     expect(e.type === "approval.requested" && e.detail).toBe("");
   });
+
+  it("text.delta 支持 optional channel（默认为 assistant，支持 thought，拒绝非法值）", () => {
+    const e1 = AgentEventSchema.parse({
+      type: "text.delta",
+      runId: "run_1",
+      text: "hello",
+    });
+    expect(e1.type === "text.delta" && (e1.channel ?? "assistant")).toBe("assistant");
+
+    const e2 = AgentEventSchema.parse({
+      type: "text.delta",
+      runId: "run_1",
+      text: "thinking...",
+      channel: "thought",
+    });
+    expect(e2.type === "text.delta" && e2.channel).toBe("thought");
+
+    expect(
+      AgentEventSchema.safeParse({
+        type: "text.delta",
+        runId: "run_1",
+        text: "bad",
+        channel: "invalid_channel",
+      }).success
+    ).toBe(false);
+  });
+
+  it("tool.call 与 tool.result 支持 optional toolCallId 与 output，向后兼容", () => {
+    // With toolCallId
+    const c1 = AgentEventSchema.parse({
+      type: "tool.call",
+      runId: "run_1",
+      toolCallId: "call_1",
+      name: "bash",
+      input: { cmd: "ls" },
+    });
+    expect(c1.type === "tool.call" && c1.toolCallId).toBe("call_1");
+
+    // Without toolCallId (backward compatible)
+    const c2 = AgentEventSchema.parse({
+      type: "tool.call",
+      runId: "run_1",
+      name: "bash",
+      input: {},
+    });
+    expect(c2.type === "tool.call" && c2.toolCallId).toBeUndefined();
+
+    // Result with output
+    const r1 = AgentEventSchema.parse({
+      type: "tool.result",
+      runId: "run_1",
+      toolCallId: "call_1",
+      name: "bash",
+      ok: true,
+      output: "file.txt",
+    });
+    expect(r1.type === "tool.result" && r1.output).toBe("file.txt");
+
+    // Reject empty toolCallId
+    expect(
+      AgentEventSchema.safeParse({
+        type: "tool.call",
+        runId: "run_1",
+        toolCallId: "",
+        name: "bash",
+        input: {},
+      }).success
+    ).toBe(false);
+  });
+
+  it("run.finished 支持 optional truncated 与 error 字段", () => {
+    const e = AgentEventSchema.parse({
+      type: "run.finished",
+      runId: "run_1",
+      status: "ok",
+      truncated: true,
+      error: "Hit max tokens",
+    });
+    expect(e.type === "run.finished" && e.truncated).toBe(true);
+    expect(e.type === "run.finished" && e.error).toBe("Hit max tokens");
+
+    // Reject non-boolean truncated
+    expect(
+      AgentEventSchema.safeParse({
+        type: "run.finished",
+        runId: "run_1",
+        status: "ok",
+        truncated: "yes",
+      }).success
+    ).toBe(false);
+  });
 });
 
 describe("nextSeatStatus", () => {

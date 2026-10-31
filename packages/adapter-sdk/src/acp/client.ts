@@ -126,6 +126,20 @@ export class AcpClient {
     }
   }
 
+  private normalizeMcpServers(servers?: McpServerSpec[]) {
+    if (!servers) return [];
+    return servers.map((s) => ({
+      name: s.name,
+      command: s.command,
+      args: s.args ?? [],
+      env: Array.isArray(s.env)
+        ? s.env
+        : s.env
+        ? Object.entries(s.env).map(([name, value]) => ({ name, value }))
+        : [],
+    }));
+  }
+
   async newSession(opts: {
     cwd: string;
     mcpServers?: McpServerSpec[];
@@ -138,7 +152,7 @@ export class AcpClient {
       "session/new",
       {
         cwd: opts.cwd,
-        mcpServers: opts.mcpServers ?? [],
+        mcpServers: this.normalizeMcpServers(opts.mcpServers),
       }
     );
 
@@ -163,7 +177,7 @@ export class AcpClient {
       await this.connection.request("session/load", {
         sessionId: opts.sessionId,
         cwd: opts.cwd,
-        mcpServers: opts.mcpServers ?? [],
+        mcpServers: this.normalizeMcpServers(opts.mcpServers),
       });
     } catch (err: unknown) {
       const errorObj = err as { code?: number; message?: string };

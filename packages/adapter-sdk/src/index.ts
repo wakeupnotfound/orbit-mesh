@@ -5,3 +5,5 @@ export * from "./acp/types.js";
 export * from "./acp/errors.js";
 export * from "./acp/session.js";
 export * from "./acp/client.js";
+export * from "./acp/translate.js";
+export * from "./acp/bind.js";

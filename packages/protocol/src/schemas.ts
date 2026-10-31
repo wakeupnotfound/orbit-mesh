@@ -99,9 +99,27 @@ const runId = z.string().min(1);
 export const AgentEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seat.ready"), seatId: SeatIdSchema, sessionRef: z.string().min(1).optional() }),
   z.object({ type: z.literal("run.started"), runId, taskId: z.string().min(1) }),
-  z.object({ type: z.literal("text.delta"), runId, text: z.string() }),
-  z.object({ type: z.literal("tool.call"), runId, name: z.string().min(1), input: z.unknown() }),
-  z.object({ type: z.literal("tool.result"), runId, name: z.string().min(1), ok: z.boolean() }),
+  z.object({
+    type: z.literal("text.delta"),
+    runId,
+    text: z.string(),
+    channel: z.enum(["assistant", "thought"]).optional(),
+  }),
+  z.object({
+    type: z.literal("tool.call"),
+    runId,
+    toolCallId: z.string().min(1).optional(),
+    name: z.string().min(1),
+    input: z.unknown(),
+  }),
+  z.object({
+    type: z.literal("tool.result"),
+    runId,
+    toolCallId: z.string().min(1).optional(),
+    name: z.string().min(1),
+    ok: z.boolean(),
+    output: z.unknown().optional(),
+  }),
   z.object({
     type: z.literal("approval.requested"),
     runId,
@@ -110,7 +128,14 @@ export const AgentEventSchema = z.discriminatedUnion("type", [
     detail: z.string().default(""),
   }),
   z.object({ type: z.literal("report"), runId, report: AgentReportSchema }),
-  z.object({ type: z.literal("run.finished"), runId, status: RunStatusSchema, usage: UsageSchema.optional() }),
+  z.object({
+    type: z.literal("run.finished"),
+    runId,
+    status: RunStatusSchema,
+    truncated: z.boolean().optional(),
+    error: z.string().optional(),
+    usage: UsageSchema.optional(),
+  }),
   z.object({ type: z.literal("adapter.warn"), runId: z.string().min(1).optional(), code: z.string().min(1), message: z.string() }),
 ]);
 export type AgentEvent = z.infer<typeof AgentEventSchema>;
