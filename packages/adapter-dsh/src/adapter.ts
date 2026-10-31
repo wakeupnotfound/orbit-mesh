@@ -89,7 +89,7 @@ export class DshAdapter implements AgentAdapter {
       child.once("close", (code) => {
         if (code === 0) {
           resolve({
-            streaming: true,
+            streaming: "final-only",
             resume: true,
             interrupt: true,
             approvals: "none",
@@ -127,7 +127,7 @@ export class DshAdapter implements AgentAdapter {
     this.eventSink?.({
       type: "seat.ready",
       seatId: spec.seatId,
-      sessionRef: spec.seatId,
+      sessionRef: undefined,
     });
 
     return {
@@ -173,7 +173,10 @@ export class DshAdapter implements AgentAdapter {
     if (seat.sessionRef && !this.profile.args) {
       args.push("--session-id", seat.sessionRef);
     }
-    args.push(promptText);
+    // P2: Read task from stdin using '-' to prevent leaking prompt into ps aux
+    if (!this.profile.args) {
+      args.push("-");
+    }
 
     let child: ChildProcess;
     try {
@@ -185,8 +188,9 @@ export class DshAdapter implements AgentAdapter {
           ...this.profile.env,
           ...seat.spec.env,
         },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       });
+      child.stdin?.end(promptText, "utf8");
     } catch (err: unknown) {
       seat.status = "error";
       seat.lastSeenAt = new Date().toISOString();
@@ -288,14 +292,15 @@ export class DshAdapter implements AgentAdapter {
             });
           }
         } else {
-          // Unknown event type: warn once per type
-          if (!this.seenUnknownTypes.has(msg.type)) {
-            this.seenUnknownTypes.add(msg.type);
+          // Unknown event type: warn once per type (fallback to 'unknown' if missing)
+          const eventType = String(msg.type || "unknown");
+          if (!this.seenUnknownTypes.has(eventType)) {
+            this.seenUnknownTypes.add(eventType);
             emit({
               type: "adapter.warn",
               runId,
               code: "dsh.unknown_event",
-              message: `Unknown DSH event type: ${msg.type}`,
+              message: `Unknown DSH event type: ${eventType}`,
             });
           }
         }

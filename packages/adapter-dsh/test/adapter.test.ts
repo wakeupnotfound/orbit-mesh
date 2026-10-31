@@ -24,7 +24,7 @@ describe("DshAdapter (E1)", () => {
     const caps = await adapter.probe();
     expect(caps.lifecycle).toBe("one-shot");
     expect(caps.transport).toBe("cli-jsonl");
-    expect(caps.streaming).toBe(true);
+    expect(caps.streaming).toBe("final-only");
     expect(caps.resume).toBe(true);
   });
 

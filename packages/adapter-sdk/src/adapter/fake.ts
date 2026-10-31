@@ -54,7 +54,7 @@ export class FakeAdapter implements AgentAdapter {
 
   async probe(): Promise<HarnessCapabilities> {
     return {
-      streaming: true,
+      streaming: "delta",
       resume: true,
       interrupt: true,
       approvals: "native",

@@ -19,7 +19,7 @@ export interface SeatSpec {
 }
 
 export interface HarnessCapabilities {
-  streaming: boolean;
+  streaming: "delta" | "final-only" | "none" | boolean;
   resume: boolean;
   interrupt: boolean;
   approvals: "native" | "auto" | "none";

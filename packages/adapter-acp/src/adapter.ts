@@ -89,7 +89,7 @@ export class AcpAdapter implements AgentAdapter {
       const mcpCapabilities = caps?.mcpCapabilities;
 
       return {
-        streaming: true,
+        streaming: "delta",
         resume,
         interrupt: true,
         approvals: "native",

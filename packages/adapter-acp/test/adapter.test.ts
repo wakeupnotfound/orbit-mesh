@@ -36,7 +36,7 @@ describe("AcpAdapter (A5)", () => {
 
     const caps = await adapter.probe();
 
-    expect(caps.streaming).toBe(true);
+    expect(caps.streaming).toBe("delta");
     expect(caps.interrupt).toBe(true);
     expect(caps.approvals).toBe("native");
     expect(caps.transport).toBe("jsonrpc");
