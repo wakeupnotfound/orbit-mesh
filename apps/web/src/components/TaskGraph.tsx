@@ -79,14 +79,28 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({
             const stateCfg = STATE_CONFIG[task.state] ?? STATE_CONFIG["queued"]!;
 
             return (
-              <div
-                key={task.taskId}
-                id={`task-${task.taskId}`}
-                onClick={() => onSelectTask?.(task.taskId)}
-                className={`rounded-lg p-3.5 bg-[#181E29] border transition-all cursor-pointer ${
-                  isSubtask ? "ml-4 border-l-2 border-l-[#A855F7]" : "border-[#1E2430]"
-                } hover:border-[#2E384D]`}
-              >
+              <div key={task.taskId} className="relative">
+                {isSubtask && (
+                  <div className="absolute -left-2 top-[-14px] w-6 h-[38px] pointer-events-none">
+                    <svg className="w-full h-full" viewBox="0 0 24 38" fill="none">
+                      <path
+                        d="M 6 0 L 6 22 Q 6 30 16 30 L 24 30"
+                        stroke="#A855F7"
+                        strokeWidth="1.5"
+                        strokeDasharray="2 2"
+                        strokeLinecap="round"
+                      />
+                      <circle cx="22" cy="30" r="2.5" fill="#A855F7" />
+                    </svg>
+                  </div>
+                )}
+                <div
+                  id={`task-${task.taskId}`}
+                  onClick={() => onSelectTask?.(task.taskId)}
+                  className={`rounded-lg p-3.5 bg-[#181E29] border transition-all cursor-pointer ${
+                    isSubtask ? "ml-5 border-l-2 border-l-[#A855F7]" : "border-[#1E2430]"
+                  } hover:border-[#2E384D]`}
+                >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-[10px] font-mono text-[#8D96A5]">
                     {task.taskId}
@@ -120,6 +134,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({
                   </span>
                 </div>
               </div>
+            </div>
             );
           })
         )}

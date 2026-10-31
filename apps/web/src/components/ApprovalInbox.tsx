@@ -49,6 +49,10 @@ export const ApprovalInbox: React.FC<ApprovalInboxProps> = ({
         </div>
 
         <div>
+          <div className="flex items-center gap-2 text-[10px] font-mono text-[#8D96A5] bg-[#0B0E14] px-3 py-1.5 rounded border border-[#1E2430] mb-3">
+            <span className="text-[#555F71]">申请座位：</span>
+            <span className="text-[#F59E0B] font-medium">agent://hermes/worker-1 (Hermes)</span>
+          </div>
           <h3 id="approval-title" className="text-sm font-semibold text-[#E1E4EA] mb-2">
             {approval.title}
           </h3>

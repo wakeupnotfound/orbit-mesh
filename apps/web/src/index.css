@@ -57,9 +57,10 @@
   40%, 80% { transform: translateX(3px); }
 }
 
-@keyframes eq1 { 0%, 100% { height: 4px; } 50% { height: 12px; } }
-@keyframes eq2 { 0%, 100% { height: 10px; } 50% { height: 4px; } }
-@keyframes eq3 { 0%, 100% { height: 6px; } 50% { height: 14px; } }
+/* Equalizer: transform scaleY only, zero height reflow */
+@keyframes eq1 { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+@keyframes eq2 { 0%, 100% { transform: scaleY(0.75); } 50% { transform: scaleY(0.25); } }
+@keyframes eq3 { 0%, 100% { transform: scaleY(0.4); } 50% { transform: scaleY(1); } }
 
 .animate-breathe {
   animation: breathe 1.8s ease-in-out infinite;
@@ -73,9 +74,35 @@
   animation: shake 180ms ease-in-out;
 }
 
-.eq-bar-1 { animation: eq1 0.8s ease-in-out infinite; }
-.eq-bar-2 { animation: eq2 0.8s ease-in-out 0.2s infinite; }
-.eq-bar-3 { animation: eq3 0.8s ease-in-out 0.4s infinite; }
+.eq-bar-1 {
+  transform-origin: bottom;
+  animation: eq1 0.8s ease-in-out infinite;
+}
+.eq-bar-2 {
+  transform-origin: bottom;
+  animation: eq2 0.8s ease-in-out 0.2s infinite;
+}
+.eq-bar-3 {
+  transform-origin: bottom;
+  animation: eq3 0.8s ease-in-out 0.4s infinite;
+}
+
+/* Reduced motion support: disable loops and displacement */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .animate-breathe,
+  .animate-pulse-slow,
+  .animate-shake,
+  .eq-bar-1,
+  .eq-bar-2,
+  .eq-bar-3 {
+    animation: none !important;
+  }
+}
 
 /* Custom scrollbars */
 ::-webkit-scrollbar {

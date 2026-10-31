@@ -177,9 +177,30 @@ const MessageBubble: React.FC<{ msg: ChatMessage }> = ({ msg }) => {
     );
   }
 
+  if (msg.approval) {
+    return (
+      <div className="rounded-lg p-3.5 bg-[#181E29] border border-[#F59E0B]/30 text-xs max-w-[72ch]">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="font-mono text-[10px] text-[#F59E0B] font-bold uppercase flex items-center gap-1.5">
+            <span>⚠️</span> 审批请求 ({msg.approval.approvalId})
+          </span>
+          <span className="font-mono text-[10px] text-[#555F71] tabular-nums">
+            {msg.timestamp}
+          </span>
+        </div>
+        <div className="text-xs font-semibold text-[#E1E4EA] mb-1">
+          {msg.approval.title}
+        </div>
+        <div className="text-[11px] font-mono text-[#8D96A5]">
+          {msg.approval.detail}
+        </div>
+      </div>
+    );
+  }
+
   if (msg.report) {
     return (
-      <div className="rounded-xl border border-[#10B981]/40 bg-[#12161F] p-4 text-xs shadow-[0_0_16px_rgba(16,185,129,0.08)]">
+      <div className="rounded-xl border border-[#10B981]/40 bg-[#12161F] p-4 text-xs shadow-[0_0_16px_rgba(16,185,129,0.08)] max-w-[72ch]">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
             <span className="text-base">📋</span>
@@ -229,8 +250,12 @@ const MessageBubble: React.FC<{ msg: ChatMessage }> = ({ msg }) => {
     );
   }
 
+  if (!msg.text) {
+    return null;
+  }
+
   return (
-    <div className="rounded-lg p-3.5 bg-[#181E29] border border-[#1E2430] text-xs text-[#E1E4EA] leading-relaxed max-w-2xl">
+    <div className="rounded-lg p-3.5 bg-[#181E29] border border-[#1E2430] text-xs text-[#E1E4EA] leading-relaxed max-w-[72ch]">
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <span className="font-mono text-[10px] text-[#8D96A5] uppercase font-bold">
           {msg.sender}

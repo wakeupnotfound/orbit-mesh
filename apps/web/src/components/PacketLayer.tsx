@@ -161,30 +161,32 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
         </filter>
       </defs>
 
-      {/* Central Mesh Hub indicator */}
-      <g
-        transform={`translate(${window.innerWidth * 0.5}, ${
-          window.innerHeight * 0.35
-        })`}
-        className="transition-all duration-150"
-      >
-        <circle
-          r="8"
-          fill="#1E2430"
-          stroke={hubFlashActive ? "#3B82F6" : "#2E384D"}
-          strokeWidth={hubFlashActive ? "2.5" : "1"}
-          className={hubFlashActive ? "shadow-[0_0_24px_rgba(59,130,246,0.9)]" : ""}
-        />
-        {hubFlashActive && (
+      {/* Central Mesh Hub indicator - only rendered during active cross-harness jump */}
+      {activeViews.some((v) => v.isCrossHarness) && (
+        <g
+          transform={`translate(${window.innerWidth * 0.5}, ${
+            window.innerHeight * 0.35
+          })`}
+          className="transition-all duration-150"
+        >
           <circle
-            r="16"
-            fill="none"
-            stroke="#3B82F6"
-            strokeWidth="1.5"
-            className="animate-ping"
+            r="8"
+            fill="#12161F"
+            stroke={hubFlashActive ? "#3B82F6" : "#2E384D"}
+            strokeWidth={hubFlashActive ? "2.5" : "1"}
+            className={hubFlashActive ? "shadow-[0_0_24px_rgba(59,130,246,0.9)]" : ""}
           />
-        )}
-      </g>
+          {hubFlashActive && (
+            <circle
+              r="16"
+              fill="none"
+              stroke="#3B82F6"
+              strokeWidth="1.5"
+              className="animate-ping"
+            />
+          )}
+        </g>
+      )}
 
       {/* Render active flying packets */}
       {activeViews.map((pv) => (

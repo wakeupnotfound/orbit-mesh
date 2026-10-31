@@ -3,9 +3,9 @@ import type { SeatView, TaskView } from "../transport/types.js";
 import type { ScriptStep } from "./single-hop.js";
 
 export const initialSeatsThreeHop: SeatView[] = [
-  { seatId: "agent://codex/lead", harness: "codex", role: "lead", status: "idle", label: "Codex (Lead)", cwd: "/workspace" },
-  { seatId: "agent://hermes/worker-1", harness: "hermes", role: "worker", status: "idle", label: "Hermes (Arch)", cwd: "/workspace" },
-  { seatId: "agent://codex/worker-2", harness: "codex", role: "worker", status: "idle", label: "Codex (Test)", cwd: "/workspace" },
+  { seatId: "agent://codex/lead", harness: "codex", role: "lead", status: "idle", label: "planner-lead", cwd: "/workspace" },
+  { seatId: "agent://hermes/worker-1", harness: "hermes", role: "worker", status: "idle", label: "arch-refactor", cwd: "/workspace" },
+  { seatId: "agent://codex/worker-2", harness: "codex", role: "worker", status: "idle", label: "e2e-runner", cwd: "/workspace" },
 ];
 
 export const initialTasksThreeHop: TaskView[] = [

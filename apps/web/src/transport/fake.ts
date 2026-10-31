@@ -12,6 +12,7 @@ export class FakeTransport implements Transport {
   private currentStepIndex = 0;
   private isRunning = false;
   private activeScript: typeof singleHopScript = [];
+  private waitingFor?: string;
 
   constructor(private scene: SceneName = "single-hop") {}
 
@@ -33,17 +34,59 @@ export class FakeTransport implements Transport {
 
   send(frame: ClientFrame): void {
     if (frame.type === "approval") {
-      // User responded to approval
-      this.emit({
-        v: 1,
-        seq: ++this.currentSeq,
-        type: "event",
-        payload: {
-          type: "run.finished",
-          runId: "run_danger_01",
-          status: frame.payload.optionId === "allow" ? "ok" : "cancelled",
-        },
-      });
+      if (this.waitingFor === `approval:${frame.payload.approvalId}`) {
+        this.waitingFor = undefined;
+
+        if (frame.payload.optionId === "allow") {
+          // User approved: continue with success
+          this.emit({
+            v: 1,
+            seq: ++this.currentSeq,
+            type: "event",
+            payload: {
+              type: "text.delta",
+              runId: "run_danger_01",
+              channel: "assistant",
+              text: "已收到人工授权批准，已执行磁盘卷格式化并同步元数据索引。",
+            },
+          });
+          this.emit({
+            v: 1,
+            seq: ++this.currentSeq,
+            type: "event",
+            payload: {
+              type: "run.finished",
+              runId: "run_danger_01",
+              status: "ok",
+            },
+          });
+        } else {
+          // User rejected: cancel and take seat offline as failure scene specifies
+          this.emit({
+            v: 1,
+            seq: ++this.currentSeq,
+            type: "event",
+            payload: {
+              type: "run.finished",
+              runId: "run_danger_01",
+              status: "cancelled",
+              error: "用户拒绝审批操作，任务被安全中断",
+            },
+          });
+          this.emit({
+            v: 1,
+            seq: ++this.currentSeq,
+            type: "event",
+            payload: {
+              type: "adapter.warn",
+              runId: "run_danger_01",
+              code: "acp.exit",
+              message:
+                "Process for seat agent://hermes/worker-1 exited: code=0, signal=SIGTERM",
+            },
+          });
+        }
+      }
     }
   }
 
@@ -52,6 +95,7 @@ export class FakeTransport implements Transport {
     this.scene = sceneName;
     this.currentSeq = 0;
     this.currentStepIndex = 0;
+    this.waitingFor = undefined;
 
     let seats = initialSeatsSingleHop;
     let tasks = initialTasksSingleHop;
@@ -133,6 +177,14 @@ export class FakeTransport implements Transport {
         type: "event",
         payload: nextStep.event,
       });
+
+      if (nextStep.waitFor) {
+        // Pause and wait for client frame response
+        this.waitingFor = nextStep.waitFor;
+        this.isRunning = false;
+        return;
+      }
+
       this.scheduleNext();
     }, nextStep.delayMs);
   }

@@ -2,8 +2,8 @@ import { AgentEventSchema, type AgentEvent } from "@orbit/protocol";
 import type { SeatView, TaskView } from "../transport/types.js";
 
 export const initialSeatsSingleHop: SeatView[] = [
-  { seatId: "agent://codex/lead", harness: "codex", role: "lead", status: "idle", label: "Codex (Lead)", cwd: "/workspace" },
-  { seatId: "agent://hermes/worker-1", harness: "hermes", role: "worker", status: "idle", label: "Hermes (Worker)", cwd: "/workspace" },
+  { seatId: "agent://codex/lead", harness: "codex", role: "lead", status: "idle", label: "orchestrator", cwd: "/workspace" },
+  { seatId: "agent://hermes/worker-1", harness: "hermes", role: "worker", status: "idle", label: "cart-fixer", cwd: "/workspace" },
 ];
 
 export const initialTasksSingleHop: TaskView[] = [
@@ -19,6 +19,7 @@ export const initialTasksSingleHop: TaskView[] = [
 export interface ScriptStep {
   delayMs: number;
   event: AgentEvent;
+  waitFor?: string;
 }
 
 // Every event is strictly validated through AgentEventSchema.parse!

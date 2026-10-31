@@ -115,4 +115,58 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
 
     transport.disconnect();
   });
+
+  it("D5-0: prefers-reduced-motion media query is present in index.css", () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const css = fs.readFileSync(path.join(__dirname, "../src/index.css"), "utf8");
+    expect(css).toContain("prefers-reduced-motion");
+    expect(css).toContain("scaleY");
+    // Ensure height reflow keyframes are replaced
+    expect(css).not.toContain("height: 12px");
+  });
+
+  it("D5-0: FakeTransport pauses on waitFor approval and resumes only when user responds", async () => {
+    const transport = new FakeTransport("failure");
+    const frames: ServerFrame[] = [];
+
+    transport.onFrame((f) => frames.push(f));
+    transport.connect();
+
+    // Wait 1.2s: approval.requested should be emitted, but script should PAUSE waiting for user
+    await new Promise((r) => setTimeout(r, 1200));
+
+    const approvalEvents = frames.filter(
+      (f) => f.type === "event" && f.payload.type === "approval.requested"
+    );
+    expect(approvalEvents.length).toBe(1);
+
+    // Ensure it did NOT automatically resolve or finish yet!
+    const finishedBeforeInput = frames.filter(
+      (f) => f.type === "event" && f.payload.type === "run.finished"
+    );
+    expect(finishedBeforeInput.length).toBe(0);
+
+    // User responds reject
+    transport.send({
+      v: 1,
+      type: "approval",
+      payload: { approvalId: "appr_wipe_disk", optionId: "reject" },
+    });
+
+    // Now it resumes and completes with cancelled + acp.exit
+    const finishedEvents = frames.filter(
+      (f) => f.type === "event" && f.payload.type === "run.finished"
+    );
+    expect(finishedEvents.length).toBe(1);
+    expect((finishedEvents[0]!.payload as any).status).toBe("cancelled");
+
+    const warnEvents = frames.filter(
+      (f) => f.type === "event" && f.payload.type === "adapter.warn"
+    );
+    expect(warnEvents.length).toBe(1);
+
+    transport.disconnect();
+  });
+
 });
