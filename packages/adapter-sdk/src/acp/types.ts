@@ -4,12 +4,29 @@ export interface InitializeInfo {
   agentCapabilities?: Record<string, unknown>;
 }
 
-export interface McpServerSpec {
+export interface McpServerHttp {
+  type: "http";
+  name: string;
+  url: string;
+  headers?: Array<{ name: string; value: string }> | Record<string, string>;
+}
+
+export interface McpServerSse {
+  type: "sse";
+  name: string;
+  url: string;
+  headers?: Array<{ name: string; value: string }> | Record<string, string>;
+}
+
+export interface McpServerStdio {
+  type?: "stdio";
   name: string;
   command: string;
   args?: string[];
   env?: Record<string, string> | Array<{ name: string; value: string }>;
 }
+
+export type McpServerSpec = McpServerHttp | McpServerSse | McpServerStdio;
 
 export type StopReason =
   | "end_turn"

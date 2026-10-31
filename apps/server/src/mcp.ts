@@ -262,7 +262,7 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
                   taskId: envelope.taskId,
                   status: res.status,
                   resultText: res.resultText,
-                  truncated: (res.resultText?.length ?? 0) >= 8192,
+                  truncated: Boolean(res.truncated),
                   error: res.error,
                 };
               } catch {

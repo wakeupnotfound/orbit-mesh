@@ -47,5 +47,6 @@ export interface TaskResult {
   taskId: string;
   status: RunStatus;
   resultText?: string;
+  truncated?: boolean;
   error?: string;
 }

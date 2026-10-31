@@ -112,7 +112,14 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       const isLead = seatCfg.role === "lead";
       const mcpUrl = `http://${config.server.host}:${config.server.port}/mcp?seat=${encodeURIComponent(seatCfg.seatId)}&t=${token}`;
       const mcpServers = isLead
-        ? [{ name: "orbit-mesh", command: "http", args: [mcpUrl] }]
+        ? [
+            {
+              type: "http" as const,
+              name: "orbit-mesh",
+              url: mcpUrl,
+              headers: [],
+            },
+          ]
         : undefined;
 
       const handle = await adapter.createSeat({

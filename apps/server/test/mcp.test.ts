@@ -281,4 +281,42 @@ describe("MCP Playbook Tools (C2)", () => {
 
     await instance.shutdown();
   });
+
+  it("C2-1 P1 probe: verifies mcpServers descriptor passed to ACP session/new has type: 'http'", async () => {
+    let capturedMcpServers: any = null;
+    const fakeAdapter = new FakeAdapter("codex");
+    const origCreateSeat = fakeAdapter.createSeat.bind(fakeAdapter);
+    fakeAdapter.createSeat = async (spec) => {
+      capturedMcpServers = spec.mcpServers;
+      return origCreateSeat(spec);
+    };
+
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59984, token: "test-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/lead",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: {},
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      logger: false,
+    });
+
+    expect(capturedMcpServers).toBeDefined();
+    expect(capturedMcpServers.length).toBe(1);
+    expect(capturedMcpServers[0].type).toBe("http");
+    expect(capturedMcpServers[0].name).toBe("orbit-mesh");
+    expect(capturedMcpServers[0].url).toContain("/mcp?seat=");
+    expect(Array.isArray(capturedMcpServers[0].headers)).toBe(true);
+
+    await instance.shutdown();
+  });
 });
+

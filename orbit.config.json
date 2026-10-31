@@ -11,6 +11,13 @@
         "-y",
         "@zed-industries/codex-acp"
       ]
+    },
+    "claude": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@zed-industries/claude-code-acp"
+      ]
     }
   },
   "seats": [
@@ -20,6 +27,13 @@
       "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
       "role": "lead",
       "label": "lead-agent"
+    },
+    {
+      "seatId": "agent://claude/worker-1",
+      "harness": "claude",
+      "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
+      "role": "worker",
+      "label": "claude-worker"
     }
   ],
   "dispatcher": {

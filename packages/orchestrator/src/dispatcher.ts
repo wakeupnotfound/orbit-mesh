@@ -64,7 +64,12 @@ export class Dispatcher {
             const current = ctx.task.resultText ?? "";
             if (current.length < 8192) {
               const remaining = 8192 - current.length;
+              if (event.text.length > remaining) {
+                (ctx.task as any).truncated = true;
+              }
               ctx.task.resultText = current + event.text.slice(0, remaining);
+            } else {
+              (ctx.task as any).truncated = true;
             }
           }
         }
@@ -390,6 +395,7 @@ export class Dispatcher {
         taskId,
         status,
         resultText: task.resultText,
+        truncated: Boolean((task as any).truncated),
         error: task.error,
       };
     }
@@ -409,6 +415,7 @@ export class Dispatcher {
           taskId,
           status,
           resultText: rec.resultText,
+          truncated: Boolean((rec as any).truncated),
           error: rec.error,
         });
       };

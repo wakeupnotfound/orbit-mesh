@@ -128,16 +128,34 @@ export class AcpClient {
 
   private normalizeMcpServers(servers?: McpServerSpec[]) {
     if (!servers) return [];
-    return servers.map((s) => ({
-      name: s.name,
-      command: s.command,
-      args: s.args ?? [],
-      env: Array.isArray(s.env)
+    return servers.map((s) => {
+      if (s.type === "http" || s.type === "sse") {
+        const headers = Array.isArray(s.headers)
+          ? s.headers
+          : s.headers
+          ? Object.entries(s.headers).map(([name, value]) => ({ name, value }))
+          : [];
+        return {
+          type: s.type,
+          name: s.name,
+          url: s.url,
+          headers,
+        };
+      }
+
+      const env = Array.isArray(s.env)
         ? s.env
         : s.env
         ? Object.entries(s.env).map(([name, value]) => ({ name, value }))
-        : [],
-    }));
+        : [];
+      return {
+        type: "stdio",
+        name: s.name,
+        command: s.command,
+        args: s.args ?? [],
+        env,
+      };
+    });
   }
 
   async newSession(opts: {
