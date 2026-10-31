@@ -208,4 +208,135 @@ describe("AcpConnection", () => {
     expect(dead).toBe(true);
     expect(() => process.kill(pid!, 0)).toThrow(/ESRCH/);
   });
+
+  it("probe 1: spawn fails with non-existent command", async () => {
+    await expect(
+      AcpConnection.spawn({
+        command: "__non_existent_binary_xyz_12345__",
+        args: [],
+        cwd: process.cwd(),
+      })
+    ).rejects.toThrow();
+  });
+
+  it("probe 2: abort signal cancels in-flight request and cleans pending table", async () => {
+    const conn = await createTestConnection("echo");
+    const controller = new AbortController();
+
+    const promise = conn.request("hang", {}, { signal: controller.signal });
+    expect(conn.pendingCount).toBe(1);
+
+    controller.abort();
+
+    await expect(promise).rejects.toThrow(/Request 'hang' aborted/);
+    expect(conn.pendingCount).toBe(0);
+    expect(conn.alive).toBe(true);
+
+    await conn.close();
+  });
+
+  it("probe 3: pre-aborted signal rejects immediately without sending", async () => {
+    const conn = await createTestConnection("echo");
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(conn.request("echo", {}, { signal: controller.signal })).rejects.toThrow(
+      /Request 'echo' aborted/
+    );
+    expect(conn.pendingCount).toBe(0);
+
+    await conn.close();
+  });
+
+  it("probe 4: notify sends notification without waiting for response or blocking", async () => {
+    let stderrLog = "";
+    const conn = await createTestConnection("echo", {
+      onStderr: (c) => {
+        stderrLog += c;
+      },
+    });
+
+    conn.notify("test/notify", { hello: "world" });
+
+    // Ensure normal requests still work
+    const res = await conn.request<{ protocolVersion: number }>("initialize");
+    expect(res.protocolVersion).toBe(1);
+
+    await conn.close();
+  });
+
+  it("probe 5: in-flight request is rejected when connection closes", async () => {
+    const conn = await createTestConnection("echo");
+    const promise = conn.request("hang", {});
+
+    await conn.close();
+
+    await expect(promise).rejects.toThrow(/ACP (connection closed|process exited)/);
+    expect(conn.pendingCount).toBe(0);
+    expect(conn.alive).toBe(false);
+  });
+
+  it("probe 6: close is idempotent and can be safely called multiple times", async () => {
+    const conn = await createTestConnection("echo");
+    const close1 = conn.close();
+    const close2 = conn.close();
+
+    expect(close1).toBe(close2);
+    await close1;
+    await close2;
+    expect(conn.alive).toBe(false);
+  });
+
+  it("probe 7: handler error returns -32603 internal error to agent", async () => {
+    const conn = await createTestConnection("echo");
+    conn.setRequestHandler(async () => {
+      throw new Error("Simulated database failure");
+    });
+
+    const result = await conn.request<{
+      clientResponse: { id: string; error: { code: number; message: string } };
+    }>("trigger_agent_request", {
+      method: "session/request_permission",
+    });
+
+    expect(result.clientResponse.error.code).toBe(-32603);
+    expect(result.clientResponse.error.message).toContain("Simulated database failure");
+    expect(conn.alive).toBe(true);
+
+    await conn.close();
+  });
+
+  it("probe 8: stderr stream is isolated and does not corrupt JSON-RPC protocol parser", async () => {
+    const stderrChunks: string[] = [];
+    const conn = await createTestConnection("echo", {
+      onStderr: (chunk) => stderrChunks.push(chunk),
+    });
+
+    // fake-agent writes to stderr on startup
+    const res = await conn.request<{ protocolVersion: number }>("initialize");
+    expect(res.protocolVersion).toBe(1);
+
+    expect(stderrChunks.length).toBeGreaterThan(0);
+    expect(stderrChunks.some((s) => s.includes("[fake-agent]"))).toBe(true);
+
+    await conn.close();
+  });
+
+  it("probe 9: onExit callback is triggered exactly once when process exits", async () => {
+    let exitCallCount = 0;
+    let exitInfo: { code: number | null; signal: string | null; error?: Error } | null = null;
+
+    const conn = await createTestConnection("echo", {
+      onExit: (info) => {
+        exitCallCount++;
+        exitInfo = info;
+      },
+    });
+
+    await conn.close();
+
+    expect(exitCallCount).toBe(1);
+    expect(exitInfo).not.toBeNull();
+  });
 });
+

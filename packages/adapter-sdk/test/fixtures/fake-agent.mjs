@@ -5,8 +5,23 @@ const args = process.argv.slice(2);
 const modeArg = args.find((a) => a.startsWith("--mode="));
 const mode = modeArg ? modeArg.split("=")[1] : "echo";
 
-// Emit a stderr log line on startup to verify stderr separation
+const delayArg = args.find((a) => a.startsWith("--delay-ms="));
+const defaultDelayMs = delayArg ? parseInt(delayArg.split("=")[1], 10) : 0;
+
+const protoArg = args.find((a) => a.startsWith("--protocol-version="));
+const protocolVersion = protoArg ? parseInt(protoArg.split("=")[1], 10) : 1;
+
+const disableLoad = args.includes("--disable-load");
+
 process.stderr.write(`[fake-agent] started with mode=${mode}\n`);
+
+// Slow-reader backpressure simulation
+if (mode === "slow-reader") {
+  process.stdin.pause();
+  setTimeout(() => {
+    process.stdin.resume();
+  }, 100);
+}
 
 const rl = createInterface({
   input: process.stdin,
@@ -20,6 +35,9 @@ function send(msg) {
 
 let requestCount = 0;
 let deferredFirstRequest = null;
+let sessionSeq = 0;
+const activePrompts = new Map(); // sessionId -> { cancelPending: boolean, timer?: NodeJS.Timeout }
+const pendingAgentRequests = new Map();
 
 rl.on("line", (line) => {
   const trimmed = line.trim();
@@ -45,7 +63,23 @@ rl.on("line", (line) => {
 
   // Handle client notifications
   if (!("id" in msg)) {
-    // Notification received, do not reply
+    if (msg.method === "session/cancel") {
+      const sid = msg.params?.sessionId;
+      const promptState = activePrompts.get(sid);
+      if (promptState) {
+        promptState.cancelPending = true;
+        if (promptState.timer) {
+          clearTimeout(promptState.timer);
+          promptState.timer = undefined;
+        }
+        if (promptState.onCancel) {
+          promptState.onCancel();
+        }
+      }
+    }
+    if (msg.method === "test/notify") {
+      process.stderr.write(`[fake-agent] notification received: ${JSON.stringify(msg.params)}\n`);
+    }
     return;
   }
 
@@ -57,19 +91,16 @@ rl.on("line", (line) => {
   }
 
   if (mode === "reverse") {
-    // Reverse response order: hold the 1st request, answer the 2nd first, then the 1st
     if (requestCount === 1) {
       deferredFirstRequest = msg;
       return;
     }
     if (requestCount === 2) {
-      // Send 2nd response first
       send({
         jsonrpc: "2.0",
         id: msg.id,
         result: { order: 2, params: msg.params },
       });
-      // Then send the 1st response after a short delay
       setTimeout(() => {
         if (deferredFirstRequest) {
           send({
@@ -84,18 +115,222 @@ rl.on("line", (line) => {
     }
   }
 
-  // Specific method handlers across modes
   if (msg.method === "initialize") {
     send({
       jsonrpc: "2.0",
       id: msg.id,
-      result: { protocolVersion: 1 },
+      result: {
+        protocolVersion,
+        agentInfo: { name: "fake-agent", version: "1.0.0" },
+        agentCapabilities: { streaming: true },
+      },
+    });
+    return;
+  }
+
+  // Specific session methods
+  if (msg.method === "session/new") {
+    const sessionId = `sess-${++sessionSeq}`;
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId,
+        receivedCwd: msg.params?.cwd,
+        receivedMcpServers: msg.params?.mcpServers,
+      },
+    });
+    return;
+  }
+
+  if (msg.method === "session/load") {
+    if (disableLoad) {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: {
+          code: -32601,
+          message: "Method not found: session/load",
+        },
+      });
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: msg.params?.sessionId,
+        modes: ["default"],
+      },
+    });
+    return;
+  }
+
+  if (msg.method === "session/prompt") {
+    const sid = msg.params?.sessionId;
+    const promptBlocks = msg.params?.prompt || [];
+    const textContent = promptBlocks
+      .filter((b) => b.type === "text")
+      .map((b) => b.text)
+      .join(" ");
+
+    const promptState = { cancelPending: false };
+    activePrompts.set(sid, promptState);
+
+    // Stop reasons mapping test cases
+    if (textContent.includes("EXIT")) {
+      process.exit(1);
+    }
+    if (textContent.includes("MAX_TOKENS")) {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { stopReason: "max_tokens" },
+      });
+      return;
+    }
+    if (textContent.includes("MAX_TURNS")) {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { stopReason: "max_turn_requests" },
+      });
+      return;
+    }
+    if (textContent.includes("REFUSAL")) {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { stopReason: "refusal" },
+      });
+      return;
+    }
+    if (textContent.includes("CANCELLED")) {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { stopReason: "cancelled" },
+      });
+      return;
+    }
+
+    if (textContent.includes("NEVER_CANCEL")) {
+      // Simulate an uncooperative agent that never answers when cancelled
+      promptState.onCancel = () => {
+        // Do nothing, wait for client 5s fallback
+      };
+      return;
+    }
+
+    if (textContent.includes("SLOW")) {
+      // Emit multiple chunks with delay to test cancellation
+      let chunkIdx = 0;
+      const totalChunks = 20;
+
+      const emitChunk = () => {
+        if (promptState.cancelPending) {
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { stopReason: "cancelled" },
+          });
+          return;
+        }
+
+        if (chunkIdx < totalChunks) {
+          chunkIdx++;
+          send({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: `chunk-${chunkIdx} ` },
+              },
+            },
+          });
+          promptState.timer = setTimeout(emitChunk, 40);
+        } else {
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { stopReason: "end_turn" },
+          });
+        }
+      };
+
+      promptState.onCancel = () => {
+        if (promptState.timer) clearTimeout(promptState.timer);
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: { stopReason: "cancelled" },
+        });
+      };
+
+      promptState.timer = setTimeout(emitChunk, 20);
+      return;
+    }
+
+    if (textContent.includes("PERM")) {
+      const permReqId = `perm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      pendingAgentRequests.set(permReqId, (clientResponse) => {
+        // Return stopReason based on permission outcome
+        const outcome = clientResponse.result?.outcome || clientResponse.error;
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            stopReason: "end_turn",
+            permissionOutcome: outcome,
+          },
+        });
+      });
+
+      send({
+        jsonrpc: "2.0",
+        id: permReqId,
+        method: "session/request_permission",
+        params: {
+          sessionId: sid,
+          tool: "bash",
+          command: "rm -rf /tmp/test",
+          options: [
+            { optionId: "allow_once", kind: "allow_once", text: "Allow once" },
+            { optionId: "reject_once", kind: "reject_once", text: "Reject once" },
+          ],
+        },
+      });
+      return;
+    }
+
+    // Default prompt execution:
+    // Emit 3 synchronous session/update notifications
+    for (let i = 1; i <= 3; i++) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: `chunk-${i} ` },
+          },
+        },
+      });
+    }
+
+    // Then send the final response
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { stopReason: "end_turn" },
     });
     return;
   }
 
   if (msg.method === "hang") {
-    // Intentionally never respond, trigger timeout
     return;
   }
 
@@ -105,7 +340,6 @@ rl.on("line", (line) => {
   }
 
   if (msg.method === "trigger_unknown_id") {
-    // Send an unsolicited response with an unknown id, then send proper response
     send({
       jsonrpc: "2.0",
       id: "unknown-id-88888",
@@ -120,10 +354,8 @@ rl.on("line", (line) => {
   }
 
   if (msg.method === "trigger_agent_request") {
-    // Fake agent initiates a request to the client
     const agentReqId = `perm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     pendingAgentRequests.set(agentReqId, (clientResponse) => {
-      // Reply to client's trigger request with what client responded
       send({
         jsonrpc: "2.0",
         id: msg.id,
@@ -163,10 +395,7 @@ rl.on("line", (line) => {
   });
 });
 
-const pendingAgentRequests = new Map();
-
 if (mode === "ignore-stdin-close") {
-  // Do not exit on stdin end; wait for SIGTERM / SIGKILL
   process.stdin.on("end", () => {
     process.stderr.write("[fake-agent] stdin closed, ignoring EOF\n");
   });

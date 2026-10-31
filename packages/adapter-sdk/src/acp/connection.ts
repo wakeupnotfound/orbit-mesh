@@ -19,6 +19,10 @@ export interface AcpConnectionOptions {
   maxLineBytes?: number;
   onStderr?: (chunk: string) => void;
   onNotification?: (method: string, params: unknown) => void;
+  onExit?: (info: { code: number | null; signal: NodeJS.Signals | null; error?: Error }) => void;
+  gracefulTimeoutMs?: number;
+  termTimeoutMs?: number;
+  killTimeoutMs?: number;
 }
 
 interface PendingRequest {
@@ -48,23 +52,29 @@ export class AcpConnection {
   private _alive = true;
   private nextId = 1;
   private isWriting = false;
+  private currentWriteTask: WriteTask | null = null;
+  private exitNotified = false;
   private closePromise: Promise<void> | null = null;
   private requestHandler: ((method: string, params: unknown) => Promise<unknown>) | null = null;
 
+  /** @internal */
   public drainCount = 0;
 
   get alive(): boolean {
     return this._alive;
   }
 
+  /** @internal */
   get pid(): number | undefined {
     return this.child.pid;
   }
 
+  /** @internal */
   get hadDrain(): boolean {
     return this.drainCount > 0;
   }
 
+  /** @internal */
   get pendingCount(): number {
     return this.pendingRequests.size;
   }
@@ -104,6 +114,19 @@ export class AcpConnection {
     });
   }
 
+  private notifyExit(code: number | null, signal: NodeJS.Signals | null, error?: Error): void {
+    if (this.exitNotified) return;
+    this.exitNotified = true;
+    if (this.opts.onExit) {
+      try {
+        this.opts.onExit({ code, signal, error });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.opts.onStderr?.(`[acp] onExit callback error: ${msg}\n`);
+      }
+    }
+  }
+
   private setupStreams(): void {
     let hasExited = false;
     const handleExit = (code: number | null, signal: NodeJS.Signals | null) => {
@@ -111,7 +134,9 @@ export class AcpConnection {
       hasExited = true;
       this._alive = false;
       const exitMsg = `ACP process exited with code ${code ?? "null"} (${signal ?? "none"})`;
-      this.cleanupAllPending(new Error(exitMsg));
+      const exitError = new Error(exitMsg);
+      this.cleanupAllPending(exitError);
+      this.notifyExit(code, signal, exitError);
     };
 
     this.child.once("exit", handleExit);
@@ -164,9 +189,14 @@ export class AcpConnection {
     } catch {
       // Ignore kill error if process already gone
     }
+    this.notifyExit(null, null, err);
   }
 
   private handleLine(line: string): void {
+    if (!this._alive) {
+      return;
+    }
+
     let msg: unknown;
     try {
       msg = JSON.parse(line);
@@ -389,17 +419,22 @@ export class AcpConnection {
 
     this.isWriting = true;
     const task = this.writeQueue.shift()!;
+    this.currentWriteTask = task;
     const ok = this.child.stdin.write(task.data, "utf8");
 
     if (!ok) {
       this.drainCount++;
       this.child.stdin.once("drain", () => {
         this.isWriting = false;
-        task.resolve();
+        if (this.currentWriteTask === task) {
+          this.currentWriteTask = null;
+          task.resolve();
+        }
         this.drainWriteQueue();
       });
     } else {
       this.isWriting = false;
+      this.currentWriteTask = null;
       task.resolve();
       if (this.writeQueue.length > 0) {
         process.nextTick(() => this.drainWriteQueue());
@@ -417,13 +452,18 @@ export class AcpConnection {
     }
     this.pendingRequests.clear();
 
+    if (this.currentWriteTask) {
+      this.currentWriteTask.reject(reason);
+      this.currentWriteTask = null;
+    }
+
     while (this.writeQueue.length > 0) {
       const task = this.writeQueue.shift()!;
       task.reject(reason);
     }
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
     if (this.closePromise) {
       return this.closePromise;
     }
@@ -469,8 +509,12 @@ export class AcpConnection {
       });
     };
 
-    // Wait up to 2s for graceful exit
-    const exitedGracefully = await waitForExit(2000);
+    const gracefulMs = this.opts.gracefulTimeoutMs ?? 2000;
+    const termMs = this.opts.termTimeoutMs ?? 2000;
+    const killMs = this.opts.killTimeoutMs ?? 1000;
+
+    // Wait for graceful exit
+    const exitedGracefully = await waitForExit(gracefulMs);
     if (!exitedGracefully) {
       // 2. Escalation 1: SIGTERM
       try {
@@ -478,7 +522,7 @@ export class AcpConnection {
       } catch {
         // Ignore
       }
-      const exitedTerm = await waitForExit(2000);
+      const exitedTerm = await waitForExit(termMs);
       if (!exitedTerm) {
         // 3. Escalation 2: SIGKILL
         try {
@@ -486,7 +530,7 @@ export class AcpConnection {
         } catch {
           // Ignore
         }
-        await waitForExit(1000);
+        await waitForExit(killMs);
       }
     }
 
