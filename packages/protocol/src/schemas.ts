@@ -257,6 +257,12 @@ export const ServerFrameSchema = z.discriminatedUnion("type", [
     type: z.literal("seat"),
     payload: SeatViewSchema,
   }),
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    type: z.literal("chat"),
+    payload: ChatMessageSchema,
+  }),
 ]);
 export type ServerFrame = z.infer<typeof ServerFrameSchema>;
 

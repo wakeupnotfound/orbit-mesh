@@ -51,6 +51,8 @@ export interface OrbitServerInstance {
   token: string;
   url: string;
   journal: JournalStore;
+  getProjection: () => StoreState;
+  updateProjection: (frameOrAction: any) => void;
   shutdown: () => Promise<void>;
 }
 
@@ -385,6 +387,8 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     token,
     url,
     journal,
+    getProjection,
+    updateProjection,
     shutdown,
   };
 }

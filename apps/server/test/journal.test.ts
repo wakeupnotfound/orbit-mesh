@@ -186,4 +186,104 @@ describe("M1 Event Sourcing & Crash-Consistent Journal", () => {
     await instance.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  it("P1 & M1 E2E Acceptance: boot -> send user task -> shutdown -> reboot -> snapshot preserves exact message count and user message", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-e2e-m1-"));
+    const fakeAdapter = new FakeAdapter("codex", {
+      resultText: "Lead finished review: 69 files found",
+    });
+
+    const serverConfig = {
+      server: { host: "127.0.0.1", port: 59973, token: "e2e-token" },
+      harnesses: {},
+      seats: [
+        {
+          seatId: "agent://codex/lead",
+          harness: "codex" as any,
+          cwd: process.cwd(),
+          role: "lead" as any,
+        },
+      ],
+      dispatcher: { globalConcurrency: 4, maxQueuePerSeat: 8 },
+    };
+
+    // 1. Boot Server 1
+    const instance1 = await bootServer({
+      config: serverConfig,
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      journalDir: tmpDir,
+      logger: false,
+    });
+    await instance1.server.listen({ host: "127.0.0.1", port: 59973 });
+
+    // Connect via WS and send user message
+    const ws1 = new WebSocket("ws://127.0.0.1:59973/ws?t=e2e-token");
+    await new Promise<void>((r) => ws1.on("open", () => r()));
+
+    // Send user message
+    ws1.send(
+      JSON.stringify({
+        v: 1,
+        type: "send",
+        payload: {
+          text: "让 dsh 数一下 .ts 文件",
+          clientMsgId: "cmsg_test_user_prompt",
+        },
+      })
+    );
+
+    // Wait 500ms for task execution and journal writing
+    await new Promise((r) => setTimeout(r, 500));
+
+    // Read messages from server 1 projection before shutdown
+    const beforeRestartMessages = instance1.getProjection().messages;
+    expect(beforeRestartMessages.length).toBeGreaterThanOrEqual(1);
+    const userMsgBefore = beforeRestartMessages.find((m) => m.channel === "user");
+    expect(userMsgBefore).toBeDefined();
+    expect(userMsgBefore!.text).toBe("让 dsh 数一下 .ts 文件");
+    const countBefore = beforeRestartMessages.length;
+
+    ws1.close();
+    await instance1.shutdown();
+
+    // 2. Reboot Server 2 with the SAME journal directory (simulates server restart)
+    const instance2 = await bootServer({
+      config: serverConfig,
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      journalDir: tmpDir,
+      logger: false,
+    });
+    await instance2.server.listen({ host: "127.0.0.1", port: 59973 });
+
+    // Connect new client and inspect snapshot
+    const ws2 = new WebSocket("ws://127.0.0.1:59973/ws?t=e2e-token");
+    let snapshotAfterReboot: any = null;
+
+    await new Promise<void>((resolve) => {
+      ws2.on("message", (data) => {
+        const frame = JSON.parse(data.toString());
+        if (frame.type === "snapshot") {
+          snapshotAfterReboot = frame.payload;
+          ws2.close();
+          resolve();
+        }
+      });
+    });
+
+    expect(snapshotAfterReboot).toBeDefined();
+    expect(snapshotAfterReboot.messages).toBeDefined();
+
+    // M1 Acceptance 2 Core Assertion:
+    // User message MUST exist after server reboot!
+    const userMsgAfter = snapshotAfterReboot.messages.find((m: any) => m.channel === "user");
+    expect(userMsgAfter).toBeDefined();
+    expect(userMsgAfter.text).toBe("让 dsh 数一下 .ts 文件");
+    expect(userMsgAfter.clientMsgId).toBe("cmsg_test_user_prompt");
+
+    // Message count matches exactly across server restart!
+    expect(snapshotAfterReboot.messages.length).toBe(countBefore);
+
+    await instance2.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
 });

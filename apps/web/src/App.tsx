@@ -190,20 +190,22 @@ export const App: React.FC = () => {
   };
 
   const handleSendMessage = (text: string) => {
-    // P0-2: Immediate local user bubble echo (< 50ms)
+    // P0-2: Immediate local user bubble echo (< 50ms) with S7 clientMsgId
+    const clientMsgId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const userMsg: ChatMessage = {
-      id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `usr_local_${Date.now()}`,
+      clientMsgId,
       sender: "You",
       channel: "user",
       text,
-      timestamp: new Date().toLocaleTimeString(),
+      timestamp: new Date().toISOString().slice(11, 19),
     };
     dispatch({ kind: "local", message: userMsg });
 
     transportRef.current?.send({
       v: 1,
       type: "send",
-      payload: { text },
+      payload: { text, clientMsgId },
     });
   };
 

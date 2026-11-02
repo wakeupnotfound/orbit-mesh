@@ -283,16 +283,25 @@ export function setupWebSocket(
           return;
         }
 
-        // Record user message in server projection and journal
+        // P1: Authoritative chat message frame with unified seq, journaled and broadcast
+        const seq = ctx.bus.nextSeq();
         const userMsg = {
           id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           clientMsgId: frame.payload.clientMsgId,
           sender: "You",
           channel: "user" as const,
           text: frame.payload.text,
-          timestamp: new Date().toLocaleTimeString(),
+          timestamp: new Date().toISOString().slice(11, 19),
         };
-        ctx.updateProjection({ kind: "local", message: userMsg });
+
+        const chatFrame: ServerFrame = {
+          v: 1,
+          seq,
+          type: "chat",
+          payload: userMsg,
+        };
+
+        handleAuthoritativeFrame(chatFrame);
 
         try {
           const envelope = ctx.router.createTask({

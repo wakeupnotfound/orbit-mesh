@@ -210,7 +210,7 @@ const MessageBubble: React.FC<{
             className="text-[11px] font-mono text-[#0e7569] hover:text-[#0a5a51] font-medium transition-colors flex items-center gap-1 cursor-pointer"
           >
             <span>{subThreadOpen ? "▼ 收起子任务执行细节" : "▶ 查看子任务执行细节"}</span>
-            <span className="text-[10px] text-[#6b7280]">({subThread.length} 条记录)</span>
+            <span className="text-[10px] text-[#6b7280]">({subThread.length > 0 ? `${subThread.length} 条记录` : "无输出"})</span>
           </button>
           <span className="text-[10px] font-mono text-[#6b7280]">{msg.timestamp}</span>
         </div>
@@ -219,7 +219,7 @@ const MessageBubble: React.FC<{
           <div className="mt-3 p-3 rounded-[4px] bg-[#f6f7f8] border border-[#d8dbdf] space-y-2.5 max-h-80 overflow-y-auto">
             {subThread.length === 0 ? (
               <div className="text-[10px] text-[#6b7280] font-mono text-center py-2">
-                等待子任务输出...
+                暂无子任务独立输出记录
               </div>
             ) : (
               subThread.map((sm) => <MessageBubble key={sm.id} msg={sm} isSubThread={true} />)

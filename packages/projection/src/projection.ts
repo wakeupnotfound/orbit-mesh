@@ -71,6 +71,17 @@ export function makePacket(
   };
 }
 
+export function formatTimestamp(ts?: string | number): string {
+  if (!ts) return new Date().toISOString().slice(11, 19);
+  if (typeof ts === "string") {
+    if (ts.includes("T")) {
+      return ts.slice(11, 19);
+    }
+    return ts;
+  }
+  return new Date(ts).toISOString().slice(11, 19);
+}
+
 export function parseReportFromText(text: string): { cleanText: string; report?: any } {
   const match = text.match(/\`\`\`report\s*([\s\S]*?)\s*\`\`\`/);
   if (!match || !match[1]) return { cleanText: text };
@@ -137,6 +148,8 @@ export function reduceAction(state: StoreState, action: UiAction): StoreState {
       return reduceSeat(state, f.payload);
     case "snapshot":
       return applySnapshot(state, f.payload);
+    case "chat":
+      return reduceChat(state, f.payload);
     case "hello":
       return { ...state, lastSeq: f.seq };
     default:
@@ -257,7 +270,7 @@ export function reduceEvent(
               status: "running",
               startedAt: event.seq ?? Date.now(),
             },
-            timestamp: "12:00:00",
+            timestamp: formatTimestamp((event as any).ts),
           });
         }
         nextSubThreads[event.taskId] = nextSubThreads[event.taskId] || [];
@@ -322,7 +335,7 @@ export function reduceEvent(
             channel,
             text: cleanText,
             report,
-            timestamp: "12:00:00",
+            timestamp: formatTimestamp((event as any).ts),
           });
         }
       } else if (taskId) {
@@ -350,7 +363,7 @@ export function reduceEvent(
             channel,
             text: cleanText,
             report,
-            timestamp: "12:00:00",
+            timestamp: formatTimestamp((event as any).ts),
           });
         }
         nextSubThreads[taskId] = thread;
@@ -379,7 +392,7 @@ export function reduceEvent(
           name: event.name,
           input: event.input,
         },
-        timestamp: "12:00:00",
+        timestamp: formatTimestamp((event as any).ts),
       };
 
       if (isLead) {
@@ -467,7 +480,7 @@ export function reduceEvent(
           title: event.title,
           detail: event.detail,
         },
-        timestamp: new Date().toLocaleTimeString(),
+        timestamp: formatTimestamp((event as any).ts),
       });
       break;
     }
@@ -490,7 +503,7 @@ export function reduceEvent(
           sender: "Report",
           channel: "assistant",
           report: event.report,
-          timestamp: new Date().toLocaleTimeString(),
+          timestamp: formatTimestamp((event as any).ts),
         });
       } else if (taskId) {
         const thread = nextSubThreads[taskId] ? [...nextSubThreads[taskId]] : [];
@@ -501,7 +514,7 @@ export function reduceEvent(
           sender: seat?.label ?? seatId ?? "Report",
           channel: "assistant",
           report: event.report,
-          timestamp: new Date().toLocaleTimeString(),
+          timestamp: formatTimestamp((event as any).ts),
         });
         nextSubThreads[taskId] = thread;
 
@@ -549,7 +562,7 @@ export function reduceEvent(
             sender: "System",
             channel: "system",
             text: "⚠️ 主 Agent 未给出复核结论，请点击上方派活卡片查看子任务原始汇报。",
-            timestamp: new Date().toLocaleTimeString(),
+            timestamp: formatTimestamp((event as any).ts),
           });
         }
       } else if (taskId) {
@@ -713,5 +726,31 @@ export function reduceSeat(state: StoreState, seat: SeatView): StoreState {
       ...state.seats,
       [seat.seatId]: seat,
     },
+  };
+}
+
+/**
+ * P1: Authoritative chat message frame reducer.
+ * Deduplicates against optimistic local message by clientMsgId or id.
+ */
+export function reduceChat(state: StoreState, msg: ChatMessage): StoreState {
+  const existingIdx = state.messages.findIndex(
+    (m) =>
+      (m.clientMsgId && msg.clientMsgId && m.clientMsgId === msg.clientMsgId) ||
+      m.id === msg.id
+  );
+
+  if (existingIdx !== -1) {
+    const nextMessages = [...state.messages];
+    nextMessages[existingIdx] = msg;
+    return {
+      ...state,
+      messages: nextMessages,
+    };
+  }
+
+  return {
+    ...state,
+    messages: [...state.messages, msg],
   };
 }
