@@ -14,3 +14,5 @@ coverage/
 .claude-home/
 apps/desktop/src-tauri/binaries/
 apps/desktop/src-tauri/target/
+.cargo/
+.rustup/

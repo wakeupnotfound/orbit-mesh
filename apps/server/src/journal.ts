@@ -45,7 +45,19 @@ export class JournalStore {
    */
   init(): void {
     if (!fs.existsSync(this.dir)) {
-      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      try {
+        fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      } catch (err: any) {
+        // Fallback to local .orbit if system dir has permission constraint
+        const fallback = path.resolve(".orbit");
+        if (this.dir !== fallback) {
+          (this as any).dir = fallback;
+          (this as any).filePath = path.join(fallback, path.basename(this.filePath));
+          fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+        } else {
+          throw err;
+        }
+      }
     }
 
     // Open append-only with 0o600 mode

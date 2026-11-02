@@ -2,13 +2,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use serde::Deserialize;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_shell::ShellExt;
-use tauri_plugin_shell::process::CommandEvent;
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct ReadyMessage {
     #[serde(rename = "orbitReady")]
     orbit_ready: bool,
@@ -17,125 +19,207 @@ struct ReadyMessage {
     url: String,
 }
 
-/// F6.1: Resolve login shell's PATH to find nvm, node, brew, claude, dsh
+/// Global holder for the running sidecar process to ensure 100% clean termination
+#[derive(Clone, Default)]
+struct SidecarProcessHolder(Arc<Mutex<Option<(u32, CommandChild)>>>);
+
+/// F6.1 & P2: Resolve login shell's PATH without interactive banner pollution (-lc + last line)
 fn resolve_login_shell_path() -> String {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
     match Command::new(&shell)
-        .args(["-ilc", "printf %s \"$PATH\""])
+        .args(["-lc", "printf '%s' \"$PATH\""])
         .output()
     {
         Ok(output) if output.status.success() => {
-            String::from_utf8_lossy(&output.stdout).trim().to_string()
+            let out_str = String::from_utf8_lossy(&output.stdout);
+            out_str
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .last()
+                .map(|s| s.trim().to_string())
+                .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())
         }
         _ => std::env::var("PATH").unwrap_or_default(),
     }
 }
 
+fn kill_sidecar_group(holder: &SidecarProcessHolder) {
+    if let Ok(mut lock) = holder.0.lock() {
+        if let Some((pid, child)) = lock.take() {
+            #[cfg(unix)]
+            {
+                // Negative PID terminates the entire process group (server + agents)
+                unsafe {
+                    libc::kill(-(pid as i32), libc::SIGTERM);
+                }
+            }
+            let _ = child.kill();
+        }
+    }
+}
+
 fn main() {
+    let sidecar_holder = SidecarProcessHolder::default();
+    let sidecar_holder_for_exit = sidecar_holder.clone();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .setup(|app| {
-            let handle = app.handle().clone();
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // T1-8: Focus existing window when second instance is launched
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        .setup({
+            let sidecar_holder = sidecar_holder.clone();
+            move |app| {
+                let handle = app.handle().clone();
 
-            // 1. Resolve environment & PATH
-            let full_path = resolve_login_shell_path();
-            let app_data_dir = app.path().app_data_dir()
-                .unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".orbit"));
+                // 1. Resolve environment & PATH
+                let full_path = resolve_login_shell_path();
+                let app_data_dir = app.path().app_data_dir()
+                    .unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".orbit"));
 
-            std::fs::create_dir_all(&app_data_dir).ok();
+                std::fs::create_dir_all(&app_data_dir).ok();
 
-            // 2. Resolve resource web dist path
-            let resource_web = app.path().resource_dir()
-                .map(|r| r.join("web"))
-                .unwrap_or_else(|_| std::path::PathBuf::from("apps/web/dist"));
+                // 2. Resolve resource web dist path
+                let resource_web = app.path().resource_dir()
+                    .map(|r| r.join("web"))
+                    .unwrap_or_else(|_| std::path::PathBuf::from("apps/web/dist"));
 
-            let web_dist_str = resource_web.to_string_lossy().to_string();
-            let app_data_str = app_data_dir.to_string_lossy().to_string();
+                let web_dist_str = resource_web.to_string_lossy().to_string();
+                let app_data_str = app_data_dir.to_string_lossy().to_string();
 
-            // 3. Spawn orbit-server sidecar
-            tauri::async_runtime::spawn(async move {
-                let sidecar_cmd = match handle.shell().sidecar("orbit-server") {
-                    Ok(cmd) => cmd,
-                    Err(e) => {
-                        eprintln!("[desktop] Failed to create sidecar command: {}", e);
-                        return;
-                    }
-                };
+                let sidecar_holder = sidecar_holder.clone();
 
-                let (mut rx, child) = match sidecar_cmd
-                    .env("PATH", full_path)
-                    .env("ORBIT_HOME", &app_data_str)
-                    .args([
-                        "--web-dist",
-                        &web_dist_str,
-                        "--home",
-                        &app_data_str,
-                        "--port",
-                        "0",
-                        "--ready-json",
-                    ])
-                    .spawn()
-                {
-                    Ok(res) => res,
-                    Err(e) => {
-                        eprintln!("[desktop] Failed to spawn sidecar: {}", e);
-                        return;
-                    }
-                };
-
-                let mut target_url = None;
-
-                // 4. Read stdout line looking for orbitReady JSON
-                let timeout = tokio::time::sleep(Duration::from_secs(20));
-                tokio::pin!(timeout);
-
-                loop {
-                    tokio::select! {
-                        _ = &mut timeout => {
-                            eprintln!("[desktop] Timed out waiting for sidecar ready-json line");
-                            break;
+                // 3. Spawn orbit-server sidecar asynchronously
+                tauri::async_runtime::spawn(async move {
+                    let sidecar_cmd = match handle.shell().sidecar("orbit-server") {
+                        Ok(cmd) => cmd,
+                        Err(e) => {
+                            eprintln!("[desktop] Failed to create sidecar command: {}", e);
+                            open_error_window(&handle);
+                            return;
                         }
-                        ev = rx.recv() => {
-                            match ev {
-                                Some(CommandEvent::Stdout(line_bytes)) => {
-                                    let line = String::from_utf8_lossy(&line_bytes);
-                                    if let Ok(ready) = serde_json::from_str::<ReadyMessage>(line.trim()) {
-                                        if ready.orbit_ready {
-                                            target_url = Some(ready.url);
+                    };
+
+                    let (mut rx, child) = match sidecar_cmd
+                        .env("PATH", full_path)
+                        .env("ORBIT_HOME", &app_data_str)
+                        .args([
+                            "--web-dist",
+                            &web_dist_str,
+                            "--home",
+                            &app_data_str,
+                            "--port",
+                            "0",
+                            "--ready-json",
+                        ])
+                        .spawn()
+                    {
+                        Ok(res) => res,
+                        Err(e) => {
+                            eprintln!("[desktop] Failed to spawn sidecar: {}", e);
+                            open_error_window(&handle);
+                            return;
+                        }
+                    };
+
+                    // Track child PID & handle for exit reclamation
+                    let pid = child.pid();
+                    if let Ok(mut lock) = sidecar_holder.0.lock() {
+                        *lock = Some((pid, child));
+                    }
+
+                    let mut target_url = None;
+
+                    // 4. Read stdout line looking for orbitReady JSON (20s timeout)
+                    let timeout = tokio::time::sleep(Duration::from_secs(20));
+                    tokio::pin!(timeout);
+
+                    loop {
+                        tokio::select! {
+                            _ = &mut timeout => {
+                                eprintln!("[desktop] Timed out waiting for sidecar ready-json line");
+                                break;
+                            }
+                            ev = rx.recv() => {
+                                match ev {
+                                    Some(CommandEvent::Stdout(line_bytes)) => {
+                                        let line = String::from_utf8_lossy(&line_bytes);
+                                        for part in line.split('\n') {
+                                            let trimmed = part.trim();
+                                            if trimmed.is_empty() { continue; }
+                                            if let Ok(ready) = serde_json::from_str::<ReadyMessage>(trimmed) {
+                                                if ready.orbit_ready {
+                                                    target_url = Some(ready.url);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if target_url.is_some() {
                                             break;
                                         }
                                     }
+                                    Some(CommandEvent::Stderr(err_bytes)) => {
+                                        eprintln!("[sidecar stderr] {}", String::from_utf8_lossy(&err_bytes));
+                                    }
+                                    Some(CommandEvent::Terminated(status)) => {
+                                        eprintln!("[desktop] Sidecar terminated prematurely: {:?}", status);
+                                        break;
+                                    }
+                                    None => break,
+                                    _ => {}
                                 }
-                                Some(CommandEvent::Stderr(err_bytes)) => {
-                                    eprintln!("[sidecar stderr] {}", String::from_utf8_lossy(&err_bytes));
-                                }
-                                Some(CommandEvent::Terminated(status)) => {
-                                    eprintln!("[desktop] Sidecar terminated prematurely: {:?}", status);
-                                    break;
-                                }
-                                None => break,
-                                _ => {}
                             }
                         }
                     }
-                }
 
-                if let Some(url_str) = target_url {
-                    if let Ok(parsed_url) = url_str.parse() {
-                        let _ = WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(parsed_url))
-                            .title("Orbit Mesh")
-                            .inner_size(1280.0, 840.0)
-                            .min_inner_size(960.0, 640.0)
-                            .center()
-                            .build();
+                    // 5. Build main window or error window (P1: exclusive 'main' label)
+                    if let Some(url_str) = target_url {
+                        if let Ok(parsed_url) = url_str.parse() {
+                            let window_res = WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(parsed_url))
+                                .title("Orbit Mesh")
+                                .inner_size(1280.0, 840.0)
+                                .min_inner_size(960.0, 640.0)
+                                .center()
+                                .build();
+
+                            if let Ok(win) = window_res {
+                                // Close window on macOS closes entire application
+                                let h_exit = handle.clone();
+                                win.on_window_event(move |event| {
+                                    if let tauri::WindowEvent::CloseRequested { .. } = event {
+                                        h_exit.exit(0);
+                                    }
+                                });
+                            }
+                        } else {
+                            open_error_window(&handle);
+                        }
+                    } else {
+                        open_error_window(&handle);
                     }
-                } else {
-                    eprintln!("[desktop] Fatal: failed to acquire sidecar URL");
-                }
-            });
+                });
 
-            Ok(())
+                Ok(())
+            }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(move |_app_handle, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                // P1: Guarantee sidecar and its children are killed upon application exit
+                kill_sidecar_group(&sidecar_holder_for_exit);
+            }
+        });
+}
+
+fn open_error_window(handle: &tauri::AppHandle) {
+    let _ = WebviewWindowBuilder::new(handle, "main", WebviewUrl::App("index.html".into()))
+        .title("Orbit Mesh - 启动异常")
+        .inner_size(680.0, 480.0)
+        .center()
+        .build();
 }

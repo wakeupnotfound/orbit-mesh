@@ -3,7 +3,7 @@ import fastify, { type FastifyInstance } from "fastify";
 import fastifyWebsocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 
 import type { AgentAdapter } from "@orbit/adapter-sdk";
 import { AcpAdapter } from "@orbit/adapter-acp";
@@ -77,13 +77,27 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   const dispatcher = new Dispatcher(registry, bus, config.dispatcher);
 
   // B2: Initialize JournalStore (Append-only ledger, 0600 mode)
-  const resolvedHome =
+  let resolvedHome =
     opts.homeDir ||
     opts.journalDir ||
     process.env.ORBIT_HOME ||
     (process.env.VITEST || process.env.NODE_ENV === "test"
       ? path.join(os.tmpdir(), `orbit-journal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
       : path.resolve(".orbit"));
+
+  try {
+    if (!existsSync(resolvedHome)) {
+      mkdirSync(resolvedHome, { recursive: true, mode: 0o700 });
+    }
+  } catch {
+    // Graceful fallback to cwd .orbit if custom home is non-writable
+    resolvedHome = path.resolve(".orbit");
+    try {
+      if (!existsSync(resolvedHome)) {
+        mkdirSync(resolvedHome, { recursive: true, mode: 0o700 });
+      }
+    } catch {}
+  }
 
   // S4 & Orphan Reclamation: clean any dead processes left from previous crash
   reclaimOrphanChildren(resolvedHome, opts.logger !== false);

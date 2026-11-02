@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orbit Mesh</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --ink: #17191c;
+      --ink-2: #43484f;
+      --ink-3: #6b7280;
+      --line: #d8dbdf;
+      --line-strong: #b9bec4;
+      --err: #b91c1c;
+      --mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
+      --sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      padding: 32px 36px;
+      max-width: 580px;
+      width: 100%;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.06);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: .08em;
+      color: var(--ink);
+      margin-bottom: 20px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .sq { width: 10px; height: 10px; background: var(--err); display: inline-block; }
+    h1 { font-size: 18px; font-weight: 600; margin-bottom: 12px; color: var(--ink); }
+    p { font-size: 13.5px; color: var(--ink-2); line-height: 1.6; margin-bottom: 16px; }
+    .code-box {
+      background: #f6f7f8;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink);
+      margin-bottom: 18px;
+      line-height: 1.7;
+      overflow-x: auto;
+    }
+    .tip {
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.6;
+    }
+    .btn {
+      display: inline-block;
+      margin-top: 16px;
+      padding: 8px 16px;
+      background: var(--ink);
+      color: #fff;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      border-radius: 3px;
+      border: 1px solid var(--ink);
+      cursor: pointer;
+      text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <span class="sq"></span>
+      <span>ORBIT MESH · SIDECAR STARTUP FAILURE</span>
+    </div>
+    <h1>未能成功启动后台编排服务</h1>
+    <p>Orbit Mesh 桌面应用在拉起本地 <code>orbit-server</code> 进程时遭遇超时或异常退出。</p>
+    
+    <div class="code-box" id="err-detail">
+      等待内核端口分配及 ready-json 信号超时（>20s）。<br>
+      请确保本机环境满足以下前置要求：<br>
+      • Node.js 20+ 已安装并在终端 PATH 中可用<br>
+      • 检查日志：~/Library/Application Support/orbit-mesh/
+    </div>
+
+    <div class="tip">
+      若需查看诊断详情，可在系统终端手动执行：<br>
+      <code>/Applications/Orbit Mesh.app/Contents/MacOS/orbit-server --port 0 --ready-json</code>
+    </div>
+
+    <button class="btn" onclick="window.location.reload()">重试连接 (Reload)</button>
+  </div>
+</body>
+</html>
