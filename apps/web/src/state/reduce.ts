@@ -204,7 +204,9 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
       nextRunTaskMap[event.runId] = event.taskId;
 
       const seat = nextSeats[seatId];
-      const isLead = seat ? seat.role === "lead" : !task?.parentTaskId;
+      const isLead = seat
+        ? seat.role === "lead"
+        : seatId.includes("/lead") || (!seatId.includes("worker") && !task?.parentTaskId);
 
       if (isLead) {
         if (!nextActiveRunStartedAt) {
