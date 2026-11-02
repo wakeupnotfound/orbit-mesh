@@ -36,8 +36,15 @@ describe("Seat and Role Management API (P1-1)", () => {
       Authorization: "Bearer test-token",
     };
 
-    // 1. GET /api/bootstrap returns harnesses and initial seats
-    const bootRes = await fetch(`${baseUrl}/api/bootstrap`);
+    // 1. F3-6: GET /api/bootstrap without Origin header returns 403 Forbidden
+    const unauthBoot = await fetch(`${baseUrl}/api/bootstrap`);
+    expect(unauthBoot.status).toBe(403);
+
+    // With same-origin Origin header, returns 200 with harnesses and initial seats
+    const bootRes = await fetch(`${baseUrl}/api/bootstrap`, {
+      headers: { Origin: baseUrl },
+    });
+    expect(bootRes.status).toBe(200);
     const bootData: any = await bootRes.json();
     expect(bootData.seats.length).toBe(1);
     expect(bootData.harnesses).toContain("codex");

@@ -242,7 +242,20 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
               >
                 {/* Header */}
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* Animated throw/catch avatar icon */}
+                    <div
+                      id={`seat-icon-${encodeURIComponent(seat.seatId)}`}
+                      className={`inline-flex items-center justify-center w-6 h-6 rounded-md origin-center select-none ${
+                        isLead
+                          ? "bg-gradient-to-tr from-[#F59E0B]/30 to-[#EAB308]/15 border border-[#F59E0B]/50 shadow-[0_0_12px_rgba(245,158,11,0.25)]"
+                          : "bg-[#12161F] border border-[#2E384D] text-[#8D96A5]"
+                      }`}
+                      title={isLead ? "主 Agent (Leader)" : "工作 Agent (Worker)"}
+                    >
+                      <span className="text-[12px]">{isLead ? "👑" : "🤖"}</span>
+                    </div>
+
                     <span
                       className="text-[11px] font-mono font-medium px-2 py-0.5 rounded"
                       style={{

@@ -12,9 +12,10 @@
   },
   "dependencies": {
     "@orbit/protocol": "*",
+    "clsx": "^2.1.1",
+    "gsap": "^3.15.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "clsx": "^2.1.1"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

@@ -14,8 +14,8 @@ export function useTypewriter(
   const {
     enabled = true,
     cps = 45,
-    maxLagMs = 600,
-    maxBacklogChars = 200,
+    maxLagMs = 1200,
+    maxBacklogChars = 600,
   } = options;
 
   const [displayedText, setDisplayedText] = useState(targetText);
@@ -68,8 +68,10 @@ export function useTypewriter(
         return;
       }
 
-      // Increment characters by rate
-      const charsToAdd = Math.max(1, Math.round((cps * deltaMs) / 1000));
+      // Adaptive catch-up: if buffer backlog > 60 chars, accelerate smoothly up to 2.5x cps
+      const speedMultiplier = backlog > 120 ? 2.5 : backlog > 60 ? 1.6 : 1.0;
+      const effectiveCps = cps * speedMultiplier;
+      const charsToAdd = Math.max(1, Math.round((effectiveCps * deltaMs) / 1000));
       const nextIndex = Math.min(target.length, current.length + charsToAdd);
       const nextText = target.slice(0, nextIndex);
 

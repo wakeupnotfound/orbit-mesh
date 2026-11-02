@@ -44,22 +44,25 @@ export function setupHttpRoutes(
     return true;
   };
 
-  // 0. GET /api/bootstrap (unauthenticated for localhost web client auto-configuration with origin check)
+  // 0. GET /api/bootstrap (F3-6: strictly requires same-origin browser request)
   server.get("/api/bootstrap", async (req, reply) => {
-    // F2-8: Origin & Referer verification: reject unauthorized cross-origin requests
     const origin = req.headers.origin || req.headers.referer;
-    if (origin) {
-      try {
-        const url = new URL(origin);
-        const host = url.hostname;
-        if (host !== "localhost" && host !== "127.0.0.1" && host !== "::1") {
-          reply.status(403).send({ error: "Forbidden: cross-origin access disallowed" });
-          return;
-        }
-      } catch {
-        reply.status(403).send({ error: "Forbidden: invalid origin" });
+    if (!origin) {
+      reply.status(403).send({ error: "Forbidden: Origin or Referer header required for bootstrap" });
+      return;
+    }
+
+    try {
+      const url = new URL(origin);
+      const host = url.hostname;
+      const allowedHosts = new Set(["localhost", "127.0.0.1", "::1", ctx.config.server.host]);
+      if (!allowedHosts.has(host)) {
+        reply.status(403).send({ error: "Forbidden: cross-origin access disallowed" });
         return;
       }
+    } catch {
+      reply.status(403).send({ error: "Forbidden: invalid origin or referer header" });
+      return;
     }
 
     return {

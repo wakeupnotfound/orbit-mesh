@@ -8,6 +8,7 @@ import {
   reduceEvent,
   reduceAction,
   parseReportFromText,
+  makePacket,
   type StoreState,
 } from "../src/state/reduce.js";
 import { FakeTransport } from "../src/transport/fake.js";
@@ -231,9 +232,11 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
 
     expect(state.tasks["tsk_delegated"]!.state).toBe("running");
     expect(state.seats["agent://dsh/worker-1"]!.status).toBe("working");
-    expect(state.packets.length).toBe(1);
-    expect(state.packets[0]!.type).toBe("dispatch");
-    expect(state.packets[0]!.isCrossHarness).toBe(true);
+    expect(state.packets.length).toBe(2);
+    expect(state.packets[0]!.fromSeatId).toBe("agent://user/console");
+    expect(state.packets[1]!.fromSeatId).toBe("agent://claude-code/lead");
+    expect(state.packets[1]!.type).toBe("dispatch");
+    expect(state.packets[1]!.isCrossHarness).toBe(true);
 
     // 3. Task frame arrives: done -> return packet generated + worker returns to idle
     state = reduceAction(state, {
@@ -416,5 +419,119 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     // Now main messages has exactly 2 cards: delegation card + lead's reviewed text
     expect(state.messages.length).toBe(2);
     expect(state.messages[1]!.text).toContain("经过对 dsh 回报的复核");
+  });
+
+  it("F3-1 & F3-2 & F3-3: makePacket single factory enforces exact durations and long-arc for console", () => {
+    const seats = {
+      "agent://claude-code/lead": {
+        seatId: "agent://claude-code/lead",
+        harness: "claude-code" as any,
+        role: "lead" as any,
+        status: "idle" as any,
+      },
+      "agent://dsh/worker-1": {
+        seatId: "agent://dsh/worker-1",
+        harness: "dsh" as any,
+        role: "worker" as any,
+        status: "idle" as any,
+      },
+      "agent://claude-code/worker-2": {
+        seatId: "agent://claude-code/worker-2",
+        harness: "claude-code" as any,
+        role: "worker" as any,
+        status: "idle" as any,
+      },
+    };
+
+    // 1. console -> lead: 600ms long arc
+    const pktConsole = makePacket(
+      "agent://user/console",
+      "agent://claude-code/lead",
+      "dispatch",
+      seats,
+      "t_console"
+    );
+    expect(pktConsole.durationMs).toBe(600);
+    expect(pktConsole.isCrossHarness).toBe(true);
+
+    // 2. cross-harness dispatch: 720ms
+    const pktCrossDispatch = makePacket(
+      "agent://claude-code/lead",
+      "agent://dsh/worker-1",
+      "dispatch",
+      seats,
+      "t_cross"
+    );
+    expect(pktCrossDispatch.durationMs).toBe(720);
+    expect(pktCrossDispatch.isCrossHarness).toBe(true);
+
+    // 3. same-harness dispatch: 480ms
+    const pktSameDispatch = makePacket(
+      "agent://claude-code/lead",
+      "agent://claude-code/worker-2",
+      "dispatch",
+      seats,
+      "t_same"
+    );
+    expect(pktSameDispatch.durationMs).toBe(480);
+    expect(pktSameDispatch.isCrossHarness).toBe(false);
+
+    // 4. cross-harness return: 640ms
+    const pktCrossReturn = makePacket(
+      "agent://dsh/worker-1",
+      "agent://claude-code/lead",
+      "return",
+      seats,
+      "t_return"
+    );
+    expect(pktCrossReturn.durationMs).toBe(640);
+    expect(pktCrossReturn.type).toBe("return");
+    expect(pktCrossReturn.color).toBe("#06B6D4");
+  });
+
+  it("F3-7: unknown seatId defaults to isLead: false to prevent leaking to main messages", () => {
+    let state: StoreState = {
+      ...initialStoreState,
+      seats: {},
+      tasks: {},
+    };
+
+    // Unknown seat runs -> starts run
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "event",
+        seq: 1,
+        payload: {
+          type: "run.started",
+          runId: "run_unknown",
+          taskId: "tsk_unknown",
+          seatId: "agent://mystery/seat-1",
+        },
+      },
+    });
+
+    // Unknown seat outputs text
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "event",
+        seq: 2,
+        payload: {
+          type: "text.delta",
+          runId: "run_unknown",
+          text: "secret internal output",
+        },
+      },
+    });
+
+    // Hard Invariant: must NOT leak into main messages!
+    const leaked = state.messages.some((m) => m.text?.includes("secret internal output"));
+    expect(leaked).toBe(false);
+
+    // Routed safely to subThreads
+    expect(state.subThreads["tsk_unknown"]?.[0]?.text).toContain("secret internal output");
   });
 });

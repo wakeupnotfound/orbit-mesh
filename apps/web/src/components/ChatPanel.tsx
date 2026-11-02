@@ -184,7 +184,7 @@ const MessageBubble: React.FC<{
             </span>
           </div>
           <span
-            className={'text-[10px] font-mono px-2 py-0.5 rounded font-bold uppercase flex items-center gap-1.5 ' + (
+            className={'text-[10px] font-mono px-2 py-0.5 rounded font-medium tracking-wide flex items-center gap-1.5 ' + (
               isRunning
                 ? "bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/40"
                 : isDone

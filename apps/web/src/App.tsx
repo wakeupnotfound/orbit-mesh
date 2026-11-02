@@ -134,8 +134,9 @@ export const App: React.FC = () => {
   ]);
 
   useEffect(() => {
-    // Fetch available harnesses on load
-    fetch("/api/bootstrap")
+    // Fetch available harnesses on load (passing Origin header)
+    const origin = typeof window !== "undefined" && window.location.origin ? window.location.origin : "http://127.0.0.1:53292";
+    fetch("/api/bootstrap", { headers: { Origin: origin } })
       .then((res) => res.json())
       .then((data) => {
         if (data.harnesses && Array.isArray(data.harnesses) && data.harnesses.length > 0) {

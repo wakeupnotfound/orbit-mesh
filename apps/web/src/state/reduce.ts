@@ -90,6 +90,65 @@ export const HARNESS_COLORS: Record<string, string> = {
   opencode: "#A855F7",
 };
 
+/**
+ * F3-1: Single factory for creating packet animations.
+ * Eliminates duplicate packet construction and duration drift.
+ */
+export function makePacket(
+  fromSeatId: string,
+  toSeatId: string,
+  type: "dispatch" | "return",
+  seats: Record<string, SeatView>,
+  runOrTaskId: string
+): PacketAnimation {
+  const isFromConsole =
+    fromSeatId === "agent://user/console" || fromSeatId.includes("console");
+  const isToConsole =
+    toSeatId === "agent://user/console" || toSeatId.includes("console");
+
+  const fromSeat = seats[fromSeatId];
+  const toSeat = seats[toSeatId];
+
+  // F3-3: console <-> lead treated as long-arc (passes through hub and flashes)
+  const isCrossHarness =
+    isFromConsole || isToConsole
+      ? true
+      : fromSeat && toSeat
+      ? fromSeat.harness !== toSeat.harness
+      : true;
+
+  // F3-2: Strict duration alignment (dispatch 720ms / return 640ms / console 600ms)
+  let durationMs: number;
+  if (isFromConsole || isToConsole) {
+    durationMs = 600; // console <-> lead flight 600ms
+  } else if (type === "dispatch") {
+    durationMs = isCrossHarness ? 720 : 480;
+  } else {
+    durationMs = isCrossHarness ? 640 : 420;
+  }
+
+  const targetHarness =
+    toSeat?.harness ??
+    fromSeat?.harness ??
+    (toSeatId.includes("dsh") ? "dsh" : "claude-code");
+  const color =
+    type === "return"
+      ? "#06B6D4" // Cyan comet for return
+      : HARNESS_COLORS[targetHarness] ?? "#10B981";
+
+  return {
+    id: `pkt_${type}_${runOrTaskId}_${Date.now()}`,
+    runId: runOrTaskId,
+    fromSeatId,
+    toSeatId,
+    isCrossHarness,
+    type,
+    color,
+    startedAt: Date.now(),
+    durationMs,
+  };
+}
+
 export type UiAction =
   | { kind: "frame"; frame: ServerFrame }
   | { kind: "local"; message: ChatMessage }
@@ -119,10 +178,25 @@ export function reduceAction(state: StoreState, action: UiAction): StoreState {
       };
     }
 
+    // F3-3: User message sends packet from console input to lead
+    const nextPackets = [...state.packets];
+    if (leadSeat) {
+      nextPackets.push(
+        makePacket(
+          "agent://user/console",
+          leadSeat.seatId,
+          "dispatch",
+          nextSeats,
+          action.message.id
+        )
+      );
+    }
+
     return {
       ...state,
       seats: nextSeats,
       messages: [...state.messages, action.message],
+      packets: nextPackets,
       isSubmitting: true,
       activeRunStartedAt: Date.now(),
     };
@@ -204,9 +278,8 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
       nextRunTaskMap[event.runId] = event.taskId;
 
       const seat = nextSeats[seatId];
-      const isLead = seat
-        ? seat.role === "lead"
-        : seatId.includes("/lead") || (!seatId.includes("worker") && !task?.parentTaskId);
+      // F3-7: Default to false if unknown or missing mapping to prevent leaking to main chat
+      const isLead = seat ? seat.role === "lead" : seatId ? seatId.includes("/lead") : event.runId.includes("lead");
 
       if (isLead) {
         if (!nextActiveRunStartedAt) {
@@ -250,22 +323,9 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
             status: "working",
           };
 
-          const fromSeat = nextSeats[task.from];
-          const isCrossHarness = fromSeat ? fromSeat.harness !== targetSeat.harness : false;
-          const durationMs = isCrossHarness ? 720 : 480;
-          const color = HARNESS_COLORS[targetSeat.harness] ?? "#10B981";
-
-          nextPackets.push({
-            id: `pkt_${event.runId}_${Date.now()}`,
-            runId: event.runId,
-            fromSeatId: task.from,
-            toSeatId: task.to,
-            isCrossHarness,
-            type: "dispatch",
-            color,
-            startedAt: Date.now(),
-            durationMs,
-          });
+          nextPackets.push(
+            makePacket(task.from, task.to, "dispatch", nextSeats, event.runId)
+          );
         }
       }
       break;
@@ -274,7 +334,7 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     case "text.delta": {
       const seatId = nextRunSeatMap[event.runId];
       const seat = seatId ? nextSeats[seatId] : undefined;
-      const isLead = seat ? seat.role === "lead" : true;
+      const isLead = seat ? seat.role === "lead" : seatId ? seatId.includes("/lead") : event.runId.includes("lead");
       const taskId = nextRunTaskMap[event.runId];
 
       if (isLead) {
@@ -341,7 +401,7 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     case "tool.call": {
       const seatId = nextRunSeatMap[event.runId];
       const seat = seatId ? nextSeats[seatId] : undefined;
-      const isLead = seat ? seat.role === "lead" : true;
+      const isLead = seat ? seat.role === "lead" : seatId ? seatId.includes("/lead") : event.runId.includes("lead");
       const taskId = nextRunTaskMap[event.runId];
 
       const toolMsg: ChatMessage = {
@@ -372,7 +432,7 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     case "tool.result": {
       const seatId = nextRunSeatMap[event.runId];
       const seat = seatId ? nextSeats[seatId] : undefined;
-      const isLead = seat ? seat.role === "lead" : true;
+      const isLead = seat ? seat.role === "lead" : seatId ? seatId.includes("/lead") : event.runId.includes("lead");
       const taskId = nextRunTaskMap[event.runId];
 
       if (isLead) {
@@ -444,7 +504,7 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     case "report": {
       const seatId = nextRunSeatMap[event.runId];
       const seat = seatId ? nextSeats[seatId] : undefined;
-      const isLead = seat ? seat.role === "lead" : true;
+      const isLead = seat ? seat.role === "lead" : seatId ? seatId.includes("/lead") : event.runId.includes("lead");
       const taskId = nextRunTaskMap[event.runId];
 
       if (isLead) {
@@ -491,7 +551,7 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     case "run.finished": {
       const seatId = nextRunSeatMap[event.runId];
       const seat = seatId ? nextSeats[seatId] : undefined;
-      const isLead = seat ? seat.role === "lead" : true;
+      const isLead = seat ? seat.role === "lead" : seatId ? seatId.includes("/lead") : event.runId.includes("lead");
       const taskId = nextRunTaskMap[event.runId];
 
       if (isLead) {
@@ -572,19 +632,9 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
             status: nextStatus,
           };
 
-          const fromSeat = nextSeats[finishedTask.from];
-          const isCrossHarness = fromSeat ? fromSeat.harness !== targetSeat.harness : false;
-          nextPackets.push({
-            id: `return_${event.runId}_${Date.now()}`,
-            runId: event.runId,
-            fromSeatId: finishedTask.to,
-            toSeatId: finishedTask.from,
-            isCrossHarness,
-            type: "return",
-            color: "#06B6D4",
-            startedAt: Date.now(),
-            durationMs: isCrossHarness ? 640 : 420,
-          });
+          nextPackets.push(
+            makePacket(finishedTask.to, finishedTask.from, "return", nextSeats, event.runId)
+          );
         }
       }
       break;
@@ -631,7 +681,7 @@ export function reduceTask(state: StoreState, task: TaskView): StoreState {
   const nextSeats = { ...state.seats };
   let nextPackets = [...state.packets];
 
-  // Side-effect 1: task transitions to running -> seat working + dispatch packet
+  // Side-effect 1: task transitions to running -> seat working + dispatch packet (F3-1 makePacket)
   if (task.state === "running" && prevTask?.state !== "running") {
     const targetSeat = nextSeats[task.to];
     if (targetSeat) {
@@ -640,26 +690,13 @@ export function reduceTask(state: StoreState, task: TaskView): StoreState {
         status: "working",
       };
 
-      const fromSeat = nextSeats[task.from];
-      const isCrossHarness = fromSeat ? fromSeat.harness !== targetSeat.harness : false;
-      const durationMs = isCrossHarness ? 520 : 240;
-      const color = HARNESS_COLORS[targetSeat.harness] ?? "#10B981";
-
-      nextPackets.push({
-        id: `pkt_${task.taskId}_${Date.now()}`,
-        runId: task.taskId,
-        fromSeatId: task.from,
-        toSeatId: task.to,
-        isCrossHarness,
-        type: "dispatch",
-        color,
-        startedAt: Date.now(),
-        durationMs,
-      });
+      nextPackets.push(
+        makePacket(task.from, task.to, "dispatch", nextSeats, task.taskId)
+      );
     }
   }
 
-  // Side-effect 2: task transitions to done/failed/cancelled -> seat idle + return packet
+  // Side-effect 2: task transitions to done/failed/cancelled -> seat idle + return packet (F3-1 makePacket)
   if (
     (task.state === "done" || task.state === "failed" || task.state === "cancelled") &&
     prevTask?.state === "running"
@@ -671,19 +708,9 @@ export function reduceTask(state: StoreState, task: TaskView): StoreState {
         status: task.state === "failed" ? "error" : "idle",
       };
 
-      const fromSeat = nextSeats[task.from];
-      const isCrossHarness = fromSeat ? fromSeat.harness !== seat.harness : false;
-      nextPackets.push({
-        id: `return_${task.taskId}_${Date.now()}`,
-        runId: task.taskId,
-        fromSeatId: task.to,
-        toSeatId: task.from,
-        isCrossHarness,
-        type: "return",
-        color: "#06B6D4",
-        startedAt: Date.now(),
-        durationMs: 360,
-      });
+      nextPackets.push(
+        makePacket(task.to, task.from, "return", nextSeats, task.taskId)
+      );
     }
   }
 
