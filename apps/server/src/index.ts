@@ -71,6 +71,18 @@ async function main() {
 
   process.once("SIGINT", () => handleSignal("SIGINT"));
   process.once("SIGTERM", () => handleSignal("SIGTERM"));
+
+  // A: Stdin EOF watchdog for sidecar mode.
+  // When Tauri (the parent) dies or is killed (even SIGKILL), OS kernel closes stdin pipe (EOF).
+  // Resuming stdin and listening to 'end'/'close' guarantees sidecar self-termination.
+  if (readyJson || !process.stdin.isTTY) {
+    process.stdin.resume();
+    const handleStdinEof = async () => {
+      await handleSignal("stdin EOF (parent process terminated)");
+    };
+    process.stdin.on("end", handleStdinEof);
+    process.stdin.on("close", handleStdinEof);
+  }
 }
 
 main().catch((err) => {

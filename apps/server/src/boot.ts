@@ -30,8 +30,11 @@ import os from "node:os";
 import { JournalStore } from "./journal.js";
 import {
   reclaimOrphanChildren,
+  reclaimStaleServer,
   registerChild,
   unregisterChild,
+  registerServerPid,
+  unregisterServerPid,
 } from "./process-manager.js";
 
 export interface BootOptions {
@@ -99,7 +102,10 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     } catch {}
   }
 
-  // S4 & Orphan Reclamation: clean any dead processes left from previous crash
+  // C: Reclaim any stale server occupying this ORBIT_HOME first (prevents 2 servers on 1 ledger)
+  await reclaimStaleServer(resolvedHome, opts.logger !== false);
+
+  // S4 & Orphan Reclamation: clean any dead agent processes left from previous crash
   reclaimOrphanChildren(resolvedHome, opts.logger !== false);
 
   const journal = new JournalStore({
@@ -220,6 +226,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     effectiveAddress && typeof effectiveAddress === "object"
       ? effectiveAddress.port
       : effectivePort;
+
+  // C: Register this active server pid to server.json in ORBIT_HOME
+  registerServerPid(journal.dir, actualPort);
 
   // 1. Build adapters
   const adapters = new Map<string, AgentAdapter>();
@@ -413,6 +422,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         }
       }
 
+      unregisterServerPid(journal.dir);
       journal.close();
       await server.close();
       clearTimeout(watchdogTimer);

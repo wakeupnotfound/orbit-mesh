@@ -43,14 +43,14 @@ fn resolve_login_shell_path() -> String {
     }
 }
 
-fn kill_sidecar_group(holder: &SidecarProcessHolder) {
+fn kill_sidecar(holder: &SidecarProcessHolder) {
     if let Ok(mut lock) = holder.0.lock() {
         if let Some((pid, child)) = lock.take() {
             #[cfg(unix)]
             {
-                // Negative PID terminates the entire process group (server + agents)
+                // Send SIGTERM directly to sidecar process PID (tauri-plugin-shell does not use setsid)
                 unsafe {
-                    libc::kill(-(pid as i32), libc::SIGTERM);
+                    libc::kill(pid as i32, libc::SIGTERM);
                 }
             }
             let _ = child.kill();
@@ -187,10 +187,12 @@ fn main() {
                                 .build();
 
                             if let Ok(win) = window_res {
-                                // Close window on macOS closes entire application
+                                // P2: Close window on macOS closes entire application; kill sidecar immediately
                                 let h_exit = handle.clone();
+                                let holder_on_close = sidecar_holder.clone();
                                 win.on_window_event(move |event| {
                                     if let tauri::WindowEvent::CloseRequested { .. } = event {
+                                        kill_sidecar(&holder_on_close);
                                         h_exit.exit(0);
                                     }
                                 });
@@ -210,8 +212,8 @@ fn main() {
         .expect("error while building tauri application")
         .run(move |_app_handle, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
-                // P1: Guarantee sidecar and its children are killed upon application exit
-                kill_sidecar_group(&sidecar_holder_for_exit);
+                // Secondary safety net: guarantee sidecar termination on app exit
+                kill_sidecar(&sidecar_holder_for_exit);
             }
         });
 }

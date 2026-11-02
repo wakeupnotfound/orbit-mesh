@@ -82,4 +82,58 @@ describe("T1-1 Server Sidecar Switches & Orphan Reclamation", () => {
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  it("T1-P1 & C: maintains server.json and reclaims stale server on same ORBIT_HOME", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-server-stale-"));
+
+    // 1. Boot Server 1
+    const instance1 = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 0, token: "srv-token" },
+        harnesses: {},
+        seats: [],
+        dispatcher: { globalConcurrency: 2, maxQueuePerSeat: 4 },
+      },
+      homeDir: tmpDir,
+      autoListen: true,
+      logger: false,
+    });
+
+    const srvFile = path.join(tmpDir, "server.json");
+    expect(fs.existsSync(srvFile)).toBe(true);
+    const srvInfo = JSON.parse(fs.readFileSync(srvFile, "utf8"));
+    expect(srvInfo.pid).toBe(process.pid);
+    expect(srvInfo.port).toBe(instance1.port);
+
+    // 2. Normal shutdown cleans server.json
+    await instance1.shutdown();
+    expect(fs.existsSync(srvFile)).toBe(false);
+
+    // 3. Simulate an ungraceful crash leaving a stale non-existent PID in server.json
+    fs.writeFileSync(
+      srvFile,
+      JSON.stringify({ pid: 99999998, port: 53292, startedAt: new Date().toISOString() })
+    );
+
+    // 4. Boot Server 2 on the same homeDir: must automatically clean stale server.json
+    const instance2 = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 0, token: "srv-token-2" },
+        harnesses: {},
+        seats: [],
+        dispatcher: { globalConcurrency: 2, maxQueuePerSeat: 4 },
+      },
+      homeDir: tmpDir,
+      autoListen: true,
+      logger: false,
+    });
+
+    expect(fs.existsSync(srvFile)).toBe(true);
+    const srvInfo2 = JSON.parse(fs.readFileSync(srvFile, "utf8"));
+    expect(srvInfo2.pid).toBe(process.pid);
+    expect(srvInfo2.port).toBe(instance2.port);
+
+    await instance2.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
 });
