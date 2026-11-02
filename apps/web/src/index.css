@@ -104,6 +104,86 @@
   }
 }
 
+
+/* SwarmDeck 派活动效: 对话气泡与卡片反馈 */
+.orbit-say {
+  position: absolute;
+  display: block;
+  left: 50%;
+  bottom: calc(100% + 9px);
+  transform: translateX(-50%) scale(0.72);
+  opacity: 0;
+  background: #181E29;
+  border: 1px solid #3B82F6;
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: #FFFFFF;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 50;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 0 8px rgba(59, 130, 246, 0.25);
+  transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.orbit-say::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: #3B82F6;
+}
+.orbit-say::after {
+  content: "";
+  position: absolute;
+  top: calc(100% - 1.5px);
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: #181E29;
+}
+.orbit-say.show {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+.orbit-say.flip {
+  bottom: auto;
+  top: calc(100% + 9px);
+}
+.orbit-say.flip::before {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: #3B82F6;
+}
+.orbit-say.flip::after {
+  top: auto;
+  bottom: calc(100% - 1.5px);
+  border-top-color: transparent;
+  border-bottom-color: #181E29;
+}
+
+@keyframes cardBounce {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.045); }
+  100% { transform: scale(1); }
+}
+.node-bounce {
+  animation: cardBounce 0.3s cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+
+@keyframes recvFlash {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6); }
+  100% { box-shadow: 0 0 0 16px rgba(16, 185, 129, 0); }
+}
+.recv-flash {
+  animation: recvFlash 0.55s ease-out;
+}
+
+
 /* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
