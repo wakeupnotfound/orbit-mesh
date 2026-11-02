@@ -290,4 +290,131 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     expect(report.status).toBe("done");
     expect(report.summary).toBe("All done");
   });
+
+  it("F2-2 & F2-3: worker stream routes to subThreads and never leaks raw text into main messages", () => {
+    let state: StoreState = {
+      ...initialStoreState,
+      seats: {
+        "agent://claude-code/lead": {
+          seatId: "agent://claude-code/lead",
+          harness: "claude-code",
+          role: "lead",
+          status: "idle",
+        },
+        "agent://dsh/worker-1": {
+          seatId: "agent://dsh/worker-1",
+          harness: "dsh",
+          role: "worker",
+          status: "idle",
+        },
+      },
+      tasks: {
+        tsk_worker_count: {
+          taskId: "tsk_worker_count",
+          from: "agent://claude-code/lead",
+          to: "agent://dsh/worker-1",
+          goal: "count ts files",
+          state: "queued",
+          parentTaskId: "tsk_root",
+        },
+      },
+    };
+
+    // 1. Worker run.started arrives
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "event",
+        seq: 10,
+        payload: {
+          type: "run.started",
+          runId: "run_worker",
+          taskId: "tsk_worker_count",
+          seatId: "agent://dsh/worker-1",
+        },
+      },
+    });
+
+    // Main messages has delegation card, NOT raw output
+    expect(state.messages.length).toBe(1);
+    expect(state.messages[0]!.delegation).toBeDefined();
+    expect(state.messages[0]!.delegation?.status).toBe("running");
+
+    // 2. Worker text.delta arrives
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "event",
+        seq: 11,
+        payload: {
+          type: "text.delta",
+          runId: "run_worker",
+          text: "Found 69 ts files (worker internal raw output)",
+        },
+      },
+    });
+
+    // F2-2 Hard Invariant: Main messages must still have ONLY the delegation card!
+    expect(state.messages.length).toBe(1);
+    expect(state.messages[0]!.text).toBeUndefined();
+
+    // Worker text routed to subThreads[taskId]!
+    expect(state.subThreads["tsk_worker_count"]).toBeDefined();
+    expect(state.subThreads["tsk_worker_count"]!.length).toBe(1);
+    expect(state.subThreads["tsk_worker_count"]![0]!.text).toContain("Found 69 ts files");
+
+    // 3. Worker finishes
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "event",
+        seq: 12,
+        payload: {
+          type: "run.finished",
+          runId: "run_worker",
+          status: "ok",
+        },
+      },
+    });
+
+    // Delegation card transitions to done (waiting for lead review)
+    expect(state.messages[0]!.delegation?.status).toBe("done");
+
+    // 4. Lead run starts and emits lead's final reviewed text
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "event",
+        seq: 13,
+        payload: {
+          type: "run.started",
+          runId: "run_lead",
+          taskId: "tsk_root",
+          seatId: "agent://claude-code/lead",
+        },
+      },
+    });
+
+    state = reduceAction(state, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        type: "event",
+        seq: 14,
+        payload: {
+          type: "text.delta",
+          runId: "run_lead",
+          text: "经过对 dsh 回报的复核，仓库总计包含 69 个 ts 文件。",
+        },
+      },
+    });
+
+    // Now main messages has exactly 2 cards: delegation card + lead's reviewed text
+    expect(state.messages.length).toBe(2);
+    expect(state.messages[1]!.text).toContain("经过对 dsh 回报的复核");
+  });
 });

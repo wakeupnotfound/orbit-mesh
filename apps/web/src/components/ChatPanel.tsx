@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { ChatMessage } from "../state/reduce.js";
+import { useTypewriter } from "./useTypewriter.js";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
+  subThreads?: Record<string, ChatMessage[]>;
+  smoothTyping?: boolean;
   isSubmitting?: boolean;
   thinkingSeconds?: number;
   onSendMessage?: (text: string) => void;
@@ -10,6 +13,8 @@ interface ChatPanelProps {
 
 export const ChatPanel: React.FC<ChatPanelProps> = ({
   messages,
+  subThreads = {},
+  smoothTyping = true,
   isSubmitting,
   thinkingSeconds,
   onSendMessage,
@@ -49,8 +54,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             Lead Console & Event Stream
           </h1>
         </div>
-        <div className="text-[11px] font-mono text-[#555F71]">
-          channel: <span className="text-[#10B981]">active</span>
+        <div className="flex items-center gap-3">
+          <span className="text-[10px] font-mono text-[#555F71]">
+            主聊天仅由 Lead 发言 · 子任务证据隔离
+          </span>
+          <div className="text-[11px] font-mono text-[#555F71]">
+            channel: <span className="text-[#10B981]">active</span>
+          </div>
         </div>
       </div>
 
@@ -62,10 +72,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       >
         {messages.length === 0 && !isSubmitting ? (
           <div className="h-full flex items-center justify-center text-xs text-[#555F71] font-mono">
-            Waiting for session events...
+            等待主 Agent 会话就绪...
           </div>
         ) : (
-          messages.map((msg) => <MessageBubble key={msg.id} msg={msg} />)
+          messages.map((msg) => (
+            <MessageBubble
+              key={msg.id}
+              msg={msg}
+              subThreads={subThreads}
+              smoothTyping={smoothTyping}
+            />
+          ))
         )}
 
         {/* P0-3: Active Thinking Indicator */}
@@ -115,9 +132,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   );
 };
 
-const MessageBubble: React.FC<{ msg: ChatMessage }> = ({ msg }) => {
+const MessageBubble: React.FC<{
+  msg: ChatMessage;
+  subThreads?: Record<string, ChatMessage[]>;
+  smoothTyping?: boolean;
+  isSubThread?: boolean;
+}> = ({ msg, subThreads, smoothTyping, isSubThread }) => {
   const [thoughtOpen, setThoughtOpen] = useState(false);
   const [toolOpen, setToolOpen] = useState(false);
+  const [subThreadOpen, setSubThreadOpen] = useState(false);
+
+  // F2-6: Typewriter smooth text rendering on assistant messages
+  const isAssistant = msg.channel === "assistant" && !isSubThread;
+  const { displayedText, isTyping } = useTypewriter(msg.text || "", {
+    enabled: isAssistant && (smoothTyping ?? true),
+  });
 
   // P0-2: User Bubble (Right-aligned, neutral/distinct styling)
   if (msg.sender === "You" || msg.channel === "user") {
@@ -134,6 +163,69 @@ const MessageBubble: React.FC<{ msg: ChatMessage }> = ({ msg }) => {
           </div>
           <div className="whitespace-pre-wrap text-[13px]">{msg.text}</div>
         </div>
+      </div>
+    );
+  }
+
+  // F2-3: Delegation placeholder card in main chat
+  if (msg.delegation) {
+    const isDone = msg.delegation.status === "done";
+    const isFailed = msg.delegation.status === "failed";
+    const isRunning = msg.delegation.status === "running";
+    const subThread = subThreads?.[msg.delegation.taskId] || [];
+
+    return (
+      <div className="rounded-xl border border-[#2A364F] bg-[#12161F]/90 p-4 text-xs max-w-[72ch] shadow-md transition-all hover:border-[#3B82F6]/50">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-2">
+            <span className="text-base">{isRunning ? "⚙️" : isDone ? "✅" : "⚠️"}</span>
+            <span className="font-semibold text-xs text-[#E1E4EA]">
+              已派活给 <span className="font-mono text-[#93C5FD]">{msg.delegation.toSeatId.split("/").pop()}</span>
+            </span>
+          </div>
+          <span
+            className={'text-[10px] font-mono px-2 py-0.5 rounded font-bold uppercase flex items-center gap-1.5 ' + (
+              isRunning
+                ? "bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/40"
+                : isDone
+                ? "bg-[#10B981]/20 text-[#10B981] border border-[#10B981]/40"
+                : "bg-[#EF4444]/20 text-[#EF4444] border border-[#EF4444]/40"
+            )}
+          >
+            {isRunning && <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-ping" />}
+            {isRunning ? "运行中" : isDone ? "已交付 · 待主 Agent 复核" : "执行失败"}
+          </span>
+        </div>
+
+        {msg.delegation.summary && (
+          <p className="text-[#8D96A5] text-[11px] mb-2 leading-relaxed bg-[#0B0E14]/40 p-2 rounded border border-[#1E2430]">
+            {msg.delegation.summary}
+          </p>
+        )}
+
+        {/* F2-3: Expandable sub-thread preview */}
+        <div className="mt-2 pt-2 border-t border-[#1E2430] flex items-center justify-between">
+          <button
+            onClick={() => setSubThreadOpen(!subThreadOpen)}
+            className="text-[11px] font-mono text-[#93C5FD] hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+          >
+            <span>{subThreadOpen ? "▼ 收起子任务执行细节" : "▶ 查看子任务执行细节"}</span>
+            <span className="text-[10px] text-[#555F71]">({subThread.length} 条记录)</span>
+          </button>
+          <span className="text-[10px] font-mono text-[#555F71]">{msg.timestamp}</span>
+        </div>
+
+        {subThreadOpen && (
+          <div className="mt-3 p-3 rounded-lg bg-[#0B0E14] border border-[#1E2430] space-y-2.5 max-h-80 overflow-y-auto">
+            {subThread.length === 0 ? (
+              <div className="text-[10px] text-[#555F71] font-mono text-center py-2">
+                等待子任务输出...
+              </div>
+            ) : (
+              subThread.map((sm) => <MessageBubble key={sm.id} msg={sm} isSubThread={true} />)
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -250,7 +342,12 @@ const MessageBubble: React.FC<{ msg: ChatMessage }> = ({ msg }) => {
               {msg.timestamp}
             </span>
           </div>
-          <div className="whitespace-pre-wrap">{msg.text}</div>
+          <div className="whitespace-pre-wrap">
+            {displayedText}
+            {isTyping && (
+              <span className="inline-block w-1.5 h-3.5 bg-[#3B82F6] ml-1 align-middle animate-pulse" />
+            )}
+          </div>
         </div>
       )}
 

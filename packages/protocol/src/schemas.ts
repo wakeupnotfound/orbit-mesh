@@ -100,7 +100,12 @@ const runId = z.string().min(1);
 
 export const AgentEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seat.ready"), seatId: SeatIdSchema, sessionRef: z.string().min(1).optional() }),
-  z.object({ type: z.literal("run.started"), runId, taskId: z.string().min(1) }),
+  z.object({
+    type: z.literal("run.started"),
+    runId,
+    taskId: z.string().min(1),
+    seatId: SeatIdSchema.optional(),
+  }),
   z.object({
     type: z.literal("text.delta"),
     runId,

@@ -134,7 +134,7 @@ export class FakeAdapter implements AgentAdapter {
     seat.activeRun = activeRun;
 
     (async () => {
-      emit({ type: "run.started", runId, taskId: task.taskId });
+      emit({ type: "run.started", runId, taskId: task.taskId, seatId: seat.spec.seatId });
 
       if (this.behavior.hang) {
         // Deliberately hang until interrupted

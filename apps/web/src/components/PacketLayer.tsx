@@ -5,18 +5,23 @@ interface PacketLayerProps {
   packets: PacketAnimation[];
 }
 
-interface ActivePacketView {
+interface ActivePlaneView {
   id: string;
   x: number;
   y: number;
+  angleDeg: number;
   opacity: number;
   color: string;
+  trailD: string;
+  trailOpacity: number;
   isCrossHarness: boolean;
   hubFlash: boolean;
+  arrived: boolean;
+  targetSeatId?: string;
 }
 
 export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
-  const [activeViews, setActiveViews] = useState<ActivePacketView[]>([]);
+  const [activeViews, setActiveViews] = useState<ActivePlaneView[]>([]);
   const [hubFlashActive, setHubFlashActive] = useState(false);
 
   useEffect(() => {
@@ -28,108 +33,168 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
 
     const tick = () => {
       const now = Date.now();
-      const views: ActivePacketView[] = [];
+      const views: ActivePlaneView[] = [];
       let anyHubFlash = false;
 
       const hubX = window.innerWidth * 0.5;
       const hubY = window.innerHeight * 0.35;
 
-      for (const p of packets) {
-        const elapsed = now - p.startedAt;
-        if (elapsed > p.durationMs + 100) {
+      // F2-7: Concurrency cap: max 8 active planes
+      const visiblePackets = packets.slice(-8);
+
+      for (let pIdx = 0; pIdx < visiblePackets.length; pIdx++) {
+        const p = visiblePackets[pIdx]!;
+        // 60ms stagger per flight
+        const staggeredStart = p.startedAt + pIdx * 60;
+        const elapsed = now - staggeredStart;
+
+        if (elapsed < 0) continue;
+        if (elapsed > p.durationMs + 200) {
           continue;
         }
 
         const rawProgress = Math.min(1, Math.max(0, elapsed / p.durationMs));
 
-        // Get coordinates of source and target elements
-        const fromEl = document.getElementById(
-          `seat-${encodeURIComponent(p.fromSeatId)}`
-        );
-        const toEl = document.getElementById(
-          `seat-${encodeURIComponent(p.toSeatId)}`
-        );
+        // Ease cubic-bezier(.2,.8,.2,1)
+        const t =
+          rawProgress < 0.5
+            ? 4 * rawProgress * rawProgress * rawProgress
+            : 1 - Math.pow(-2 * rawProgress + 2, 3) / 2;
 
-        let fromX = window.innerWidth * 0.15;
-        let fromY = window.innerHeight * 0.4;
+        // F2-7: Find source coordinates
+        let fromX = window.innerWidth * 0.5;
+        let fromY = window.innerHeight * 0.9; // Console input default
+
+        if (p.fromSeatId === "agent://user/console" || p.fromSeatId.includes("console")) {
+          const formInput = document.querySelector("form input") || document.querySelector("form");
+          if (formInput) {
+            const rect = formInput.getBoundingClientRect();
+            fromX = rect.left + rect.width / 2;
+            fromY = rect.top; // Launch from top border of input box
+          }
+        } else {
+          const fromEl = document.getElementById(`seat-${encodeURIComponent(p.fromSeatId)}`);
+          if (fromEl) {
+            const rect = fromEl.getBoundingClientRect();
+            fromX = rect.left + rect.width / 2;
+            fromY = rect.top + rect.height / 2;
+          }
+        }
+
+        // Find destination coordinates
         let toX = window.innerWidth * 0.85;
         let toY = window.innerHeight * 0.4;
 
-        if (fromEl) {
-          const rect = fromEl.getBoundingClientRect();
-          fromX = rect.left + rect.width / 2;
-          fromY = rect.top + rect.height / 2;
-        }
-
-        if (toEl) {
-          const rect = toEl.getBoundingClientRect();
-          toX = rect.left + rect.width / 2;
-          toY = rect.top + rect.height / 2;
+        if (p.toSeatId === "agent://user/console" || p.toSeatId.includes("console")) {
+          const formInput = document.querySelector("form input") || document.querySelector("form");
+          if (formInput) {
+            const rect = formInput.getBoundingClientRect();
+            toX = rect.left + rect.width / 2;
+            toY = rect.top;
+          }
+        } else {
+          const toEl = document.getElementById(`seat-${encodeURIComponent(p.toSeatId)}`);
+          if (toEl) {
+            const rect = toEl.getBoundingClientRect();
+            toX = rect.left + rect.width / 2;
+            toY = rect.top + rect.height / 2;
+          }
         }
 
         if (reducedMotion) {
-          // Fade in place without motion
+          // Reduced motion: fade in place at target
           views.push({
             id: p.id,
             x: toX,
             y: toY,
+            angleDeg: 0,
             opacity: Math.sin(rawProgress * Math.PI),
             color: p.color,
+            trailD: "",
+            trailOpacity: 0,
             isCrossHarness: false,
             hubFlash: false,
+            arrived: rawProgress > 0.85,
+            targetSeatId: p.toSeatId,
           });
           continue;
         }
 
-        let currX = fromX;
-        let currY = fromY;
+        // F2-7 Quadratic Bezier trajectory with control point lifted
+        const lift = p.isCrossHarness ? 90 : 60;
+        const ctrlX = (fromX + toX) / 2;
+        const ctrlY = Math.min(fromY, toY) - lift;
 
-        if (p.isCrossHarness) {
-          // Cross harness: 520ms, passes through central hub, flash at 45%
-          if (rawProgress < 0.45) {
-            const t = rawProgress / 0.45;
-            // Bezier ease
-            const easeT = Math.pow(t, 2);
-            currX = fromX + (hubX - fromX) * easeT;
-            currY = fromY + (hubY - fromY) * easeT;
-          } else {
-            const t = (rawProgress - 0.45) / 0.55;
-            // Bezier out
-            const easeT = 1 - Math.pow(1 - t, 2);
-            currX = hubX + (toX - hubX) * easeT;
-            currY = hubY + (toY - hubY) * easeT;
-
-            if (rawProgress >= 0.43 && rawProgress <= 0.52) {
-              anyHubFlash = true;
+        const getPt = (progress: number) => {
+          const u = 1 - progress;
+          if (p.isCrossHarness) {
+            // Passes through central hub at 0.45
+            if (progress < 0.45) {
+              const subT = progress / 0.45;
+              const subU = 1 - subT;
+              const subCtrlY = Math.min(fromY, hubY) - 50;
+              return {
+                x: subU * subU * fromX + 2 * subU * subT * ((fromX + hubX) / 2) + subT * subT * hubX,
+                y: subU * subU * fromY + 2 * subU * subT * subCtrlY + subT * subT * hubY,
+              };
+            } else {
+              const subT = (progress - 0.45) / 0.55;
+              const subU = 1 - subT;
+              const subCtrlY = Math.min(hubY, toY) - 50;
+              return {
+                x: subU * subU * hubX + 2 * subU * subT * ((hubX + toX) / 2) + subT * subT * toX,
+                y: subU * subU * hubY + 2 * subU * subT * subCtrlY + subT * subT * toY,
+              };
             }
           }
-        } else if (p.type === "return") {
-          // Return: 360ms spring simulation
-          const t = rawProgress;
-          // Approximate spring(260, 24)
-          const springT =
-            1 - Math.exp(-6 * t) * Math.cos(10 * t);
-          currX = fromX + (toX - fromX) * springT;
-          currY = fromY + (toY - fromY) * springT;
-        } else {
-          // Same harness dispatch: 240ms cubic-bezier(.22, 1, .36, 1)
-          const t = rawProgress;
-          const easeT =
-            t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-          // Add a subtle curved arc
-          const arcOffset = Math.sin(t * Math.PI) * -35;
-          currX = fromX + (toX - fromX) * easeT;
-          currY = fromY + (toY - fromY) * easeT + arcOffset;
+
+          return {
+            x: u * u * fromX + 2 * u * progress * ctrlX + progress * progress * toX,
+            y: u * u * fromY + 2 * u * progress * ctrlY + progress * progress * toY,
+          };
+        };
+
+        const currPt = getPt(t);
+        const nextPt = getPt(Math.min(1, t + 0.02));
+        const angleDeg = (Math.atan2(nextPt.y - currPt.y, nextPt.x - currPt.x) * 180) / Math.PI;
+
+        // Construct dashed trail path
+        let trailD = "";
+        const steps = 36;
+        const maxStep = Math.floor(steps * t);
+        for (let i = 0; i <= maxStep; i++) {
+          const stepPt = getPt(i / steps);
+          trailD += (i === 0 ? "M" : "L") + stepPt.x.toFixed(1) + " " + stepPt.y.toFixed(1) + " ";
+        }
+
+        const isHubFlashing = p.isCrossHarness && rawProgress >= 0.42 && rawProgress <= 0.48;
+        if (isHubFlashing) {
+          anyHubFlash = true;
+        }
+
+        // Arrival bounce triggering on target element
+        const isArrived = rawProgress >= 0.95;
+        if (isArrived && p.toSeatId) {
+          const toEl = document.getElementById(`seat-${encodeURIComponent(p.toSeatId)}`);
+          if (toEl && !toEl.classList.contains("seat-ping-bounce")) {
+            toEl.classList.add("seat-ping-bounce");
+            setTimeout(() => toEl?.classList.remove("seat-ping-bounce"), 400);
+          }
         }
 
         views.push({
           id: p.id,
-          x: currX,
-          y: currY,
-          opacity: rawProgress > 0.9 ? (1 - rawProgress) * 10 : 1,
+          x: currPt.x,
+          y: currPt.y,
+          angleDeg,
+          opacity: rawProgress > 0.92 ? (1 - rawProgress) * 12 : 1,
           color: p.color,
+          trailD,
+          trailOpacity: Math.max(0, 0.55 * (1 - t * 0.45)),
           isCrossHarness: p.isCrossHarness,
-          hubFlash: anyHubFlash,
+          hubFlash: isHubFlashing,
+          arrived: isArrived,
+          targetSeatId: p.toSeatId,
         });
       }
 
@@ -151,9 +216,8 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
       aria-hidden="true"
     >
       <defs>
-        {/* Glow filter */}
-        <filter id="packet-glow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur" />
+        <filter id="plane-glow" x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur" />
           <feMerge>
             <feMergeNode in="blur" />
             <feMergeNode in="SourceGraphic" />
@@ -161,12 +225,10 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
         </filter>
       </defs>
 
-      {/* Central Mesh Hub indicator - only rendered during active cross-harness jump */}
+      {/* Central Mesh Hub indicator */}
       {activeViews.some((v) => v.isCrossHarness) && (
         <g
-          transform={`translate(${window.innerWidth * 0.5}, ${
-            window.innerHeight * 0.35
-          })`}
+          transform={`translate(${window.innerWidth * 0.5}, ${window.innerHeight * 0.35})`}
           className="transition-all duration-150"
         >
           <circle
@@ -178,7 +240,7 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
           />
           {hubFlashActive && (
             <circle
-              r="16"
+              r="18"
               fill="none"
               stroke="#3B82F6"
               strokeWidth="1.5"
@@ -188,15 +250,35 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
         </g>
       )}
 
-      {/* Render active flying packets */}
+      {/* Render Paper Planes and Dashed Trails (F2-7) */}
       {activeViews.map((pv) => (
-        <g key={pv.id} transform={`translate(${pv.x}, ${pv.y})`} opacity={pv.opacity}>
-          {/* Outer glow aura */}
-          <circle r="12" fill={pv.color} opacity="0.25" filter="url(#packet-glow)" />
-          {/* Core head */}
-          <circle r="4.5" fill="#FFFFFF" />
-          {/* Ring */}
-          <circle r="6" fill="none" stroke={pv.color} strokeWidth="2" />
+        <g key={pv.id}>
+          {/* Dashed trail */}
+          {pv.trailD && (
+            <path
+              d={pv.trailD}
+              fill="none"
+              stroke={pv.color}
+              strokeWidth="1.5"
+              strokeDasharray="5 6"
+              opacity={pv.trailOpacity}
+            />
+          )}
+
+          {/* Paper Plane SVG */}
+          <g
+            transform={`translate(${pv.x.toFixed(1)}, ${pv.y.toFixed(1)}) rotate(${pv.angleDeg.toFixed(1)}) scale(1.35)`}
+            opacity={pv.opacity}
+          >
+            <path
+              d="M-10 -6 L11 0 L-10 6 L-7 0 Z"
+              fill={pv.color}
+              stroke="#FFFFFF"
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+              filter="url(#plane-glow)"
+            />
+          </g>
         </g>
       ))}
     </svg>

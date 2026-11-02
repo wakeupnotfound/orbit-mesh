@@ -268,6 +268,7 @@ export class DshAdapter implements AgentAdapter {
               type: "run.started",
               runId,
               taskId: task.taskId,
+              seatId: seatHandle.spec.seatId,
             });
           } else if (msg.phase === "turn_end") {
             // E1-3: Exit 0 but reason.kind === 'error' -> record error
@@ -286,6 +287,7 @@ export class DshAdapter implements AgentAdapter {
               type: "run.started",
               runId,
               taskId: task.taskId,
+              seatId: seatHandle.spec.seatId,
             });
           }
           if (msg.text && msg.text.length > 0) {
@@ -324,6 +326,7 @@ export class DshAdapter implements AgentAdapter {
           type: "run.started",
           runId,
           taskId: task.taskId,
+          seatId: seatHandle.spec.seatId,
         });
       }
 

@@ -51,6 +51,11 @@ export function renderPrompt(task: TaskEnvelope, seat: SeatSpec): string {
       : "不限";
   const forbid = (constraints as { forbid?: string }).forbid ?? "无";
 
+  const leadReviewInstruction =
+    seat.role === "lead"
+      ? `\n4. 子 Agent 的回报是素材，不是结论。你必须：\n   - 核对它的结论与证据是否一致（数量、路径、报错都要看）\n   - 用你自己的话给出最终答复，禁止原样转贴\n   - 如果证据不足，明确指出缺什么，而不是直接采信`
+      : "";
+
   return `# 任务
 ${task.goal}
 
@@ -73,5 +78,5 @@ ${contextSection}
     "evidence":["命令输出摘要或文件路径"],"artifacts":[{"path":"...","kind":"..."}],
     "openQuestions":[],"nextSuggestions":[]}
 2. 不要等待额外确认；必须由人决策时用 status="blocked" 并说明原因。
-3. 不要修改与本任务无关的文件。`;
+3. 不要修改与本任务无关的文件。${leadReviewInstruction}`;
 }

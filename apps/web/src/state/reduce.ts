@@ -25,6 +25,14 @@ export interface ChatMessage {
     evidence: string[];
     artifacts: Array<{ path: string; kind: string }>;
   };
+  taskId?: string;
+  delegation?: {
+    taskId: string;
+    toSeatId: string;
+    status: "running" | "done" | "failed";
+    startedAt: number;
+    summary?: string;
+  };
   timestamp: string;
 }
 
@@ -43,7 +51,10 @@ export interface PacketAnimation {
 export interface StoreState {
   seats: Record<string, SeatView>;
   tasks: Record<string, TaskView>;
-  messages: ChatMessage[];
+  messages: ChatMessage[]; // Lead's main chat stream
+  subThreads: Record<string, ChatMessage[]>; // taskId -> worker's internal stream
+  runSeatMap: Record<string, string>; // runId -> seatId
+  runTaskMap: Record<string, string>; // runId -> taskId
   lastSeq: number;
   activeApproval: {
     approvalId: string;
@@ -60,6 +71,9 @@ export const initialStoreState: StoreState = {
   seats: {},
   tasks: {},
   messages: [],
+  subThreads: {},
+  runSeatMap: {},
+  runTaskMap: {},
   lastSeq: 0,
   activeApproval: null,
   packets: [],
@@ -156,6 +170,9 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
   const nextSeats = { ...state.seats };
   const nextTasks = { ...state.tasks };
   let nextMessages = [...state.messages];
+  const nextSubThreads = { ...state.subThreads };
+  const nextRunSeatMap = { ...state.runSeatMap };
+  const nextRunTaskMap = { ...state.runTaskMap };
   let nextActiveApproval = state.activeApproval;
   let nextPackets = [...state.packets];
   const nextSeq = event.seq ?? state.lastSeq;
@@ -175,12 +192,48 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     }
 
     case "run.started": {
-      if (!nextActiveRunStartedAt) {
-        nextActiveRunStartedAt = Date.now();
+      // F2-1: Map runId to seatId and taskId
+      const task = nextTasks[event.taskId];
+      const seatId =
+        (event as any).seatId ||
+        task?.to ||
+        Object.values(nextSeats).find((s) => s.role === "lead")?.seatId ||
+        "unknown";
+
+      nextRunSeatMap[event.runId] = seatId;
+      nextRunTaskMap[event.runId] = event.taskId;
+
+      const seat = nextSeats[seatId];
+      const isLead = seat ? seat.role === "lead" : !task?.parentTaskId;
+
+      if (isLead) {
+        if (!nextActiveRunStartedAt) {
+          nextActiveRunStartedAt = Date.now();
+        }
+      } else {
+        // F2-2 & F2-3: Worker run started -> create delegation card in main chat
+        const delIdx = nextMessages.findIndex(
+          (m) => m.delegation && m.delegation.taskId === event.taskId
+        );
+        if (delIdx === -1) {
+          nextMessages.push({
+            id: `del_${event.taskId}`,
+            taskId: event.taskId,
+            runId: event.runId,
+            sender: "Mesh",
+            channel: "system",
+            delegation: {
+              taskId: event.taskId,
+              toSeatId: seatId,
+              status: "running",
+              startedAt: Date.now(),
+            },
+            timestamp: new Date().toLocaleTimeString(),
+          });
+        }
+        nextSubThreads[event.taskId] = nextSubThreads[event.taskId] || [];
       }
 
-      // Find task
-      const task = nextTasks[event.taskId];
       if (task) {
         nextTasks[event.taskId] = {
           ...task,
@@ -197,7 +250,7 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
 
           const fromSeat = nextSeats[task.from];
           const isCrossHarness = fromSeat ? fromSeat.harness !== targetSeat.harness : false;
-          const durationMs = isCrossHarness ? 520 : 240;
+          const durationMs = isCrossHarness ? 720 : 480;
           const color = HARNESS_COLORS[targetSeat.harness] ?? "#10B981";
 
           nextPackets.push({
@@ -217,44 +270,83 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     }
 
     case "text.delta": {
-      // First token arrives: thinking state ceases
-      nextIsSubmitting = false;
-      nextActiveRunStartedAt = null;
+      const seatId = nextRunSeatMap[event.runId];
+      const seat = seatId ? nextSeats[seatId] : undefined;
+      const isLead = seat ? seat.role === "lead" : true;
+      const taskId = nextRunTaskMap[event.runId];
 
-      const channel = event.channel ?? "assistant";
-      const lastMsg = nextMessages[nextMessages.length - 1];
+      if (isLead) {
+        // Lead's monologue in main chat
+        nextIsSubmitting = false;
+        nextActiveRunStartedAt = null;
 
-      if (lastMsg && lastMsg.runId === event.runId && lastMsg.channel === channel) {
-        // Append to existing bubble
-        const combinedText = (lastMsg.text ?? "") + event.text;
-        const { cleanText, report } = parseReportFromText(combinedText);
-        nextMessages[nextMessages.length - 1] = {
-          ...lastMsg,
-          text: cleanText,
-          report: report ?? lastMsg.report,
-        };
-      } else {
-        // Create new bubble
-        const { cleanText, report } = parseReportFromText(event.text);
-        nextMessages.push({
-          id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          runId: event.runId,
-          sender: "Agent",
-          channel,
-          text: cleanText,
-          report,
-          timestamp: new Date().toLocaleTimeString(),
-        });
+        const channel = event.channel ?? "assistant";
+        const lastMsg = nextMessages[nextMessages.length - 1];
+
+        if (lastMsg && lastMsg.runId === event.runId && lastMsg.channel === channel) {
+          const combinedText = (lastMsg.text ?? "") + event.text;
+          const { cleanText, report } = parseReportFromText(combinedText);
+          nextMessages[nextMessages.length - 1] = {
+            ...lastMsg,
+            text: cleanText,
+            report: report ?? lastMsg.report,
+          };
+        } else {
+          const { cleanText, report } = parseReportFromText(event.text);
+          nextMessages.push({
+            id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            runId: event.runId,
+            taskId,
+            sender: "Agent",
+            channel,
+            text: cleanText,
+            report,
+            timestamp: new Date().toLocaleTimeString(),
+          });
+        }
+      } else if (taskId) {
+        // F2-2: Worker stream routes to subThreads[taskId] ONLY!
+        const thread = nextSubThreads[taskId] ? [...nextSubThreads[taskId]] : [];
+        const channel = event.channel ?? "assistant";
+        const lastMsg = thread[thread.length - 1];
+
+        if (lastMsg && lastMsg.runId === event.runId && lastMsg.channel === channel) {
+          const combinedText = (lastMsg.text ?? "") + event.text;
+          const { cleanText, report } = parseReportFromText(combinedText);
+          thread[thread.length - 1] = {
+            ...lastMsg,
+            text: cleanText,
+            report: report ?? lastMsg.report,
+          };
+        } else {
+          const { cleanText, report } = parseReportFromText(event.text);
+          thread.push({
+            id: `sub_msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            runId: event.runId,
+            taskId,
+            sender: seat?.label ?? seatId ?? "Worker",
+            channel,
+            text: cleanText,
+            report,
+            timestamp: new Date().toLocaleTimeString(),
+          });
+        }
+        nextSubThreads[taskId] = thread;
       }
       break;
     }
 
     case "tool.call": {
-      nextIsSubmitting = false;
-      nextMessages.push({
+      const seatId = nextRunSeatMap[event.runId];
+      const seat = seatId ? nextSeats[seatId] : undefined;
+      const isLead = seat ? seat.role === "lead" : true;
+      const taskId = nextRunTaskMap[event.runId];
+
+      const toolMsg: ChatMessage = {
         id: `tool_${event.runId}_${event.name}_${Date.now()}`,
         runId: event.runId,
-        sender: "Tool",
+        taskId,
+        sender: isLead ? "Tool" : seat?.label ?? seatId ?? "Tool",
         channel: "system",
         toolCall: {
           toolCallId: event.toolCallId,
@@ -262,25 +354,57 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
           input: event.input,
         },
         timestamp: new Date().toLocaleTimeString(),
-      });
+      };
+
+      if (isLead) {
+        nextIsSubmitting = false;
+        nextMessages.push(toolMsg);
+      } else if (taskId) {
+        const thread = nextSubThreads[taskId] ? [...nextSubThreads[taskId]] : [];
+        thread.push(toolMsg);
+        nextSubThreads[taskId] = thread;
+      }
       break;
     }
 
     case "tool.result": {
-      // Find matching tool message
-      const idx = nextMessages.findLastIndex(
-        (m) => m.toolCall && (m.toolCall.toolCallId === event.toolCallId || m.toolCall.name === event.name)
-      );
-      if (idx !== -1) {
-        const msg = nextMessages[idx]!;
-        nextMessages[idx] = {
-          ...msg,
-          toolCall: {
-            ...msg.toolCall!,
-            ok: event.ok,
-            output: event.output,
-          },
-        };
+      const seatId = nextRunSeatMap[event.runId];
+      const seat = seatId ? nextSeats[seatId] : undefined;
+      const isLead = seat ? seat.role === "lead" : true;
+      const taskId = nextRunTaskMap[event.runId];
+
+      if (isLead) {
+        const idx = nextMessages.findLastIndex(
+          (m) => m.toolCall && (m.toolCall.toolCallId === event.toolCallId || m.toolCall.name === event.name)
+        );
+        if (idx !== -1) {
+          const msg = nextMessages[idx]!;
+          nextMessages[idx] = {
+            ...msg,
+            toolCall: {
+              ...msg.toolCall!,
+              ok: event.ok,
+              output: event.output,
+            },
+          };
+        }
+      } else if (taskId && nextSubThreads[taskId]) {
+        const thread = [...nextSubThreads[taskId]];
+        const idx = thread.findLastIndex(
+          (m) => m.toolCall && (m.toolCall.toolCallId === event.toolCallId || m.toolCall.name === event.name)
+        );
+        if (idx !== -1) {
+          const msg = thread[idx]!;
+          thread[idx] = {
+            ...msg,
+            toolCall: {
+              ...msg.toolCall!,
+              ok: event.ok,
+              output: event.output,
+            },
+          };
+          nextSubThreads[taskId] = thread;
+        }
       }
       break;
     }
@@ -316,56 +440,138 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     }
 
     case "report": {
-      nextMessages.push({
-        id: `rep_${event.runId}_${Date.now()}`,
-        runId: event.runId,
-        sender: "Report",
-        channel: "assistant",
-        report: event.report,
-        timestamp: new Date().toLocaleTimeString(),
-      });
+      const seatId = nextRunSeatMap[event.runId];
+      const seat = seatId ? nextSeats[seatId] : undefined;
+      const isLead = seat ? seat.role === "lead" : true;
+      const taskId = nextRunTaskMap[event.runId];
+
+      if (isLead) {
+        nextMessages.push({
+          id: `rep_${event.runId}_${Date.now()}`,
+          runId: event.runId,
+          taskId,
+          sender: "Report",
+          channel: "assistant",
+          report: event.report,
+          timestamp: new Date().toLocaleTimeString(),
+        });
+      } else if (taskId) {
+        const thread = nextSubThreads[taskId] ? [...nextSubThreads[taskId]] : [];
+        thread.push({
+          id: `rep_${event.runId}_${Date.now()}`,
+          runId: event.runId,
+          taskId,
+          sender: seat?.label ?? seatId ?? "Report",
+          channel: "assistant",
+          report: event.report,
+          timestamp: new Date().toLocaleTimeString(),
+        });
+        nextSubThreads[taskId] = thread;
+
+        // Update delegation placeholder card in main chat
+        const delIdx = nextMessages.findIndex(
+          (m) => m.delegation && m.delegation.taskId === taskId
+        );
+        if (delIdx !== -1) {
+          const delMsg = nextMessages[delIdx]!;
+          nextMessages[delIdx] = {
+            ...delMsg,
+            delegation: {
+              ...delMsg.delegation!,
+              summary: event.report.summary,
+            },
+          };
+        }
+      }
       break;
     }
 
     case "run.finished": {
-      nextIsSubmitting = false;
-      nextActiveRunStartedAt = null;
+      const seatId = nextRunSeatMap[event.runId];
+      const seat = seatId ? nextSeats[seatId] : undefined;
+      const isLead = seat ? seat.role === "lead" : true;
+      const taskId = nextRunTaskMap[event.runId];
 
-      // Reset active approval if belongs to this run
+      if (isLead) {
+        nextIsSubmitting = false;
+        nextActiveRunStartedAt = null;
+
+        // F2-4: Lead fallback if 0 assistant text was produced
+        const leadProducedText = nextMessages.some(
+          (m) => m.runId === event.runId && m.channel === "assistant" && m.text
+        );
+        if (!leadProducedText) {
+          nextMessages.push({
+            id: `fb_${event.runId}_${Date.now()}`,
+            runId: event.runId,
+            taskId,
+            sender: "System",
+            channel: "system",
+            text: "⚠️ 主 Agent 未给出复核结论，请点击上方派活卡片查看子任务原始汇报。",
+            timestamp: new Date().toLocaleTimeString(),
+          });
+        }
+      } else if (taskId) {
+        // F2-3: Worker run finished -> update delegation card to '已交付 · 等待主 Agent 复核…'
+        const delIdx = nextMessages.findIndex(
+          (m) => m.delegation && m.delegation.taskId === taskId
+        );
+        if (delIdx !== -1) {
+          const delMsg = nextMessages[delIdx]!;
+          nextMessages[delIdx] = {
+            ...delMsg,
+            delegation: {
+              ...delMsg.delegation!,
+              status: event.status === "ok" ? "done" : "failed",
+            },
+          };
+        }
+      }
+
       if (nextActiveApproval && nextActiveApproval.runId === event.runId) {
         nextActiveApproval = null;
       }
 
       // Update task
       let finishedTask: TaskView | undefined;
-      for (const [tid, task] of Object.entries(nextTasks)) {
-        if (task.state === "running") {
-          const outcomeState =
-            event.status === "ok" ? "done" : event.status === "cancelled" ? "cancelled" : "failed";
-          nextTasks[tid] = {
-            ...task,
-            state: outcomeState,
-            finishedAt: new Date().toISOString(),
-          };
-          finishedTask = nextTasks[tid];
-          break;
+      if (taskId && nextTasks[taskId]) {
+        const outcomeState =
+          event.status === "ok" ? "done" : event.status === "cancelled" ? "cancelled" : "failed";
+        nextTasks[taskId] = {
+          ...nextTasks[taskId]!,
+          state: outcomeState,
+          finishedAt: new Date().toISOString(),
+        };
+        finishedTask = nextTasks[taskId];
+      } else {
+        for (const [tid, task] of Object.entries(nextTasks)) {
+          if (task.state === "running") {
+            const outcomeState =
+              event.status === "ok" ? "done" : event.status === "cancelled" ? "cancelled" : "failed";
+            nextTasks[tid] = {
+              ...task,
+              state: outcomeState,
+              finishedAt: new Date().toISOString(),
+            };
+            finishedTask = nextTasks[tid];
+            break;
+          }
         }
       }
 
       // Update seat
       if (finishedTask) {
-        const seat = nextSeats[finishedTask.to];
-        if (seat) {
+        const targetSeat = nextSeats[finishedTask.to];
+        if (targetSeat) {
           const nextStatus =
             event.status === "ok" ? "idle" : event.status === "failed" ? "error" : "idle";
           nextSeats[finishedTask.to] = {
-            ...seat,
+            ...targetSeat,
             status: nextStatus,
           };
 
-          // Trigger return packet animation back to sender
           const fromSeat = nextSeats[finishedTask.from];
-          const isCrossHarness = fromSeat ? fromSeat.harness !== seat.harness : false;
+          const isCrossHarness = fromSeat ? fromSeat.harness !== targetSeat.harness : false;
           nextPackets.push({
             id: `return_${event.runId}_${Date.now()}`,
             runId: event.runId,
@@ -375,7 +581,7 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
             type: "return",
             color: "#06B6D4",
             startedAt: Date.now(),
-            durationMs: 360,
+            durationMs: isCrossHarness ? 640 : 420,
           });
         }
       }
@@ -402,6 +608,9 @@ export function reduceEvent(state: StoreState, event: AgentEvent & { seq?: numbe
     seats: nextSeats,
     tasks: nextTasks,
     messages: nextMessages,
+    subThreads: nextSubThreads,
+    runSeatMap: nextRunSeatMap,
+    runTaskMap: nextRunTaskMap,
     lastSeq: nextSeq,
     activeApproval: nextActiveApproval,
     packets: nextPackets,

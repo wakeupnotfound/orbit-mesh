@@ -64,6 +64,7 @@ export class AcpEventTranslator {
       type: "run.started",
       runId: this.binding.runId,
       taskId: this.binding.taskId,
+      seatId: this.binding.seatId,
     });
   }
 

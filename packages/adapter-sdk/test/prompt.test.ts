@@ -164,4 +164,31 @@ describe("renderPrompt Golden Tests (A5-2)", () => {
     const headerMatches = rendered.match(/^# 交付要求$/gm);
     expect(headerMatches?.length).toBe(1);
   });
+
+  it("F2-4: renderPrompt adds lead review instructions when role is lead", () => {
+    const leadSeat: SeatSpec = {
+      seatId: "agent://claude-code/lead",
+      harness: "claude-code",
+      cwd: "/Users/test/workspace",
+      role: "lead",
+    };
+
+    const task: TaskEnvelope = {
+      taskId: "tsk_lead",
+      from: "agent://user/console",
+      to: "agent://claude-code/lead",
+      intent: "ask",
+      goal: "协调统计代码文件",
+      createdAt: "2026-10-31T10:00:00Z",
+      context: {},
+      constraints: {
+        deadlineMs: 900000,
+        maxHops: 2,
+      },
+    };
+
+    const rendered = renderPrompt(task, leadSeat);
+    expect(rendered).toContain("子 Agent 的回报是素材，不是结论");
+    expect(rendered).toContain("禁止原样转贴");
+  });
 });

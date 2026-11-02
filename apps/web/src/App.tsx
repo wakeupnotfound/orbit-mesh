@@ -25,6 +25,8 @@ export const App: React.FC = () => {
   const [mode, setMode] = useState<ConnectionMode>(urlToken ? "live" : "demo");
   const [activeScene, setActiveScene] = useState<SceneName>("single-hop");
   const [isPlaying, setIsPlaying] = useState(true);
+  const [smoothTyping, setSmoothTyping] = useState(true);
+  const [authExpired, setAuthExpired] = useState(false);
   const [state, dispatch] = useReducer(reduceAction, initialStoreState);
   const transportRef = useRef<Transport | null>(null);
   const [thinkingSeconds, setThinkingSeconds] = useState(0);
@@ -56,7 +58,11 @@ export const App: React.FC = () => {
       const wsHost = loc.host || "127.0.0.1:53292";
       const token = urlToken || "auto";
       const wsUrl = `${wsProtocol}//${wsHost}/ws?t=${token}`;
-      transport = new WsTransport(wsUrl);
+      const wsTransport = new WsTransport(wsUrl);
+      wsTransport.onAuthFailed = () => {
+        setAuthExpired(true);
+      };
+      transport = wsTransport;
     } else {
       transport = new FakeTransport(activeScene);
     }
@@ -293,6 +299,19 @@ export const App: React.FC = () => {
             </div>
           )}
 
+          {/* F2-6: Smooth Typing Toggle */}
+          <button
+            onClick={() => setSmoothTyping(!smoothTyping)}
+            className={`px-2.5 py-1 rounded text-xs font-mono border transition-colors cursor-pointer ${
+              smoothTyping
+                ? "bg-[#181E29] text-[#93C5FD] border-[#3B82F6]/40"
+                : "bg-[#12161F] text-[#555F71] border-[#1E2430]"
+            }`}
+            title="开启后模拟 45 字/秒打字机吐字并显示光标"
+          >
+            {smoothTyping ? "✨ 平滑打字: 开" : "⚡ 平滑打字: 关"}
+          </button>
+
           <div className="h-4 w-[1px] bg-[#1E2430]" />
 
           <div className="flex items-center gap-2 font-mono text-xs">
@@ -303,6 +322,21 @@ export const App: React.FC = () => {
           </div>
         </div>
       </header>
+
+      {/* F2-5: Auth Expired Notice Banner */}
+      {authExpired && (
+        <div className="bg-[#EF4444]/20 border-b border-[#EF4444]/40 px-6 py-2 text-xs font-mono text-[#FCA5A5] flex items-center justify-between z-50">
+          <span className="flex items-center gap-2">
+            <span>⚠️</span> 连接已失效（Token 过期或未授权），请刷新页面重新获取连接
+          </span>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-2.5 py-1 rounded bg-[#EF4444] text-white text-[11px] font-semibold hover:bg-[#DC2626] cursor-pointer"
+          >
+            刷新页面
+          </button>
+        </div>
+      )}
 
       {/* Main 3-Column Layout */}
       <main className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
@@ -315,6 +349,8 @@ export const App: React.FC = () => {
         />
         <ChatPanel
           messages={state.messages}
+          subThreads={state.subThreads}
+          smoothTyping={smoothTyping}
           isSubmitting={state.isSubmitting}
           thinkingSeconds={thinkingSeconds}
           onSendMessage={handleSendMessage}

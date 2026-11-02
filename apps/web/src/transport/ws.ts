@@ -8,6 +8,7 @@ export class WsTransport implements Transport {
   private maxBackoffMs = 5000;
   private isClosedManually = false;
   private lastReceivedSeq = 0;
+  public onAuthFailed?: () => void;
 
   constructor(private url: string) {}
 
@@ -34,9 +35,24 @@ export class WsTransport implements Transport {
       this.ws.onmessage = (event) => {
         try {
           const frame: ServerFrame = JSON.parse(event.data.toString());
-          if (frame.seq && frame.seq > this.lastReceivedSeq) {
+
+          // F2-5: Sequence deduplication
+          let shouldAccept = false;
+          if (frame.type === "snapshot") {
+            this.lastReceivedSeq = frame.payload.lastSeq ?? frame.seq ?? this.lastReceivedSeq;
+            shouldAccept = true;
+          } else if (frame.seq > this.lastReceivedSeq) {
             this.lastReceivedSeq = frame.seq;
+            shouldAccept = true;
+          } else if (!frame.seq) {
+            shouldAccept = true;
           }
+
+          if (!shouldAccept) {
+            // Discard duplicate / stale frame
+            return;
+          }
+
           for (const l of this.listeners) {
             try {
               l(frame);
@@ -49,7 +65,14 @@ export class WsTransport implements Transport {
         }
       };
 
-      this.ws.onclose = () => {
+      this.ws.onclose = (event) => {
+        // F2-5: Stop reconnect on 1008 (Policy Violation / Invalid Token)
+        if (event.code === 1008) {
+          this.isClosedManually = true;
+          this.onAuthFailed?.();
+          return;
+        }
+
         if (!this.isClosedManually) {
           this.scheduleReconnect();
         }

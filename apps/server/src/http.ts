@@ -44,8 +44,24 @@ export function setupHttpRoutes(
     return true;
   };
 
-  // 0. GET /api/bootstrap (unauthenticated for localhost web client auto-configuration)
-  server.get("/api/bootstrap", async () => {
+  // 0. GET /api/bootstrap (unauthenticated for localhost web client auto-configuration with origin check)
+  server.get("/api/bootstrap", async (req, reply) => {
+    // F2-8: Origin & Referer verification: reject unauthorized cross-origin requests
+    const origin = req.headers.origin || req.headers.referer;
+    if (origin) {
+      try {
+        const url = new URL(origin);
+        const host = url.hostname;
+        if (host !== "localhost" && host !== "127.0.0.1" && host !== "::1") {
+          reply.status(403).send({ error: "Forbidden: cross-origin access disallowed" });
+          return;
+        }
+      } catch {
+        reply.status(403).send({ error: "Forbidden: invalid origin" });
+        return;
+      }
+    }
+
     return {
       token: ctx.token,
       wsPath: `/ws?t=${ctx.token}`,
