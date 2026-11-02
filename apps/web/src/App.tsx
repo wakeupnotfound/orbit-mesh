@@ -208,41 +208,41 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0B0E14] text-[#E1E4EA]">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#fafafa] text-[#17191c]">
       {/* Top Console Bar */}
-      <header className="h-14 border-b border-[#1E2430] bg-[#12161F] px-6 flex items-center justify-between shrink-0 select-none z-30">
+      <header className="h-14 border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex items-center justify-between shrink-0 select-none z-30">
         {/* Brand & Status */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-5">
           <div className="flex items-center gap-2.5">
-            <div className="w-3.5 h-3.5 rounded bg-gradient-to-tr from-[#3B82F6] to-[#10B981] shadow-[0_0_12px_rgba(59,130,246,0.5)]" />
-            <span className="font-bold tracking-wider text-sm font-mono bg-gradient-to-r from-white to-[#8D96A5] bg-clip-text text-transparent">
-              ORBIT MESH
+            <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
+            <span className="font-bold tracking-wider text-xs font-mono text-[#17191c]">
+              SWARMDECK · MESH
             </span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#181E29] text-[#555F71] border border-[#1E2430]">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#f2f3f4] text-[#6b7280] border border-[#d8dbdf]">
               v0.1-proto
             </span>
           </div>
 
-          <div className="h-4 w-[1px] bg-[#1E2430]" />
+          <div className="h-4 w-[1px] bg-[#d8dbdf]" />
 
           {/* Mode Switcher */}
-          <div className="flex items-center gap-1.5 bg-[#0B0E14] p-1 rounded-lg border border-[#1E2430]">
+          <div className="flex items-center gap-1 bg-[#f2f3f4] p-1 rounded-[4px] border border-[#d8dbdf]">
             <button
               onClick={() => setMode("live")}
-              className={`px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
+              className={`px-3 py-1 rounded-[3px] text-xs font-medium transition-all cursor-pointer font-mono ${
                 mode === "live"
-                  ? "bg-[#10B981]/20 text-[#10B981] border border-[#10B981]/40 shadow-sm font-semibold"
-                  : "text-[#8D96A5] hover:text-[#E1E4EA]"
+                  ? "bg-[#17191c] text-white shadow-sm font-semibold"
+                  : "text-[#43484f] hover:text-[#17191c]"
               }`}
             >
               🟢 真实服务 (Live WS)
             </button>
             <button
               onClick={() => setMode("demo")}
-              className={`px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
+              className={`px-3 py-1 rounded-[3px] text-xs font-medium transition-all cursor-pointer font-mono ${
                 mode === "demo"
-                  ? "bg-[#252D3D] text-[#E1E4EA] shadow-sm font-semibold"
-                  : "text-[#8D96A5] hover:text-[#E1E4EA]"
+                  ? "bg-[#17191c] text-white shadow-sm font-semibold"
+                  : "text-[#43484f] hover:text-[#17191c]"
               }`}
             >
               🎭 演示场景 (Demo)
@@ -251,7 +251,7 @@ export const App: React.FC = () => {
 
           {/* Scene Selector (in demo mode) */}
           {mode === "demo" && (
-            <div className="flex items-center gap-1.5 bg-[#0B0E14] p-1 rounded-lg border border-[#1E2430]">
+            <div className="flex items-center gap-1 bg-[#f2f3f4] p-1 rounded-[4px] border border-[#d8dbdf]">
               {(
                 [
                   ["single-hop", "单跳派活"],
@@ -262,10 +262,10 @@ export const App: React.FC = () => {
                 <button
                   key={sceneKey}
                   onClick={() => handleSceneChange(sceneKey)}
-                  className={`px-2.5 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-[3px] text-xs font-medium transition-all cursor-pointer font-mono ${
                     activeScene === sceneKey
-                      ? "bg-[#252D3D] text-[#E1E4EA] shadow-sm font-semibold"
-                      : "text-[#8D96A5] hover:text-[#E1E4EA]"
+                      ? "bg-white text-[#17191c] shadow-sm font-semibold border border-[#d8dbdf]"
+                      : "text-[#43484f] hover:text-[#17191c]"
                   }`}
                 >
                   {label}
@@ -281,19 +281,19 @@ export const App: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 onClick={handleTogglePlay}
-                className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#E1E4EA] transition-colors cursor-pointer"
+                className="px-3 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#17191c] text-xs font-mono font-medium text-[#17191c] transition-colors cursor-pointer"
               >
                 {isPlaying ? "⏸ 暂停" : "▶ 播放"}
               </button>
               <button
                 onClick={handleStep}
-                className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#8D96A5] hover:text-[#E1E4EA] transition-colors cursor-pointer"
+                className="px-3 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#d8dbdf] text-xs font-mono font-medium text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer"
               >
                 ⏭ 单步
               </button>
               <button
                 onClick={handleReset}
-                className="px-3 py-1 rounded bg-[#181E29] hover:bg-[#252D3D] border border-[#1E2430] text-xs font-medium text-[#8D96A5] hover:text-[#E1E4EA] transition-colors cursor-pointer"
+                className="px-3 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#d8dbdf] text-xs font-mono font-medium text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer"
               >
                 ↺ 重置
               </button>
@@ -303,21 +303,21 @@ export const App: React.FC = () => {
           {/* F2-6: Smooth Typing Toggle */}
           <button
             onClick={() => setSmoothTyping(!smoothTyping)}
-            className={`px-2.5 py-1 rounded text-xs font-mono border transition-colors cursor-pointer ${
+            className={`px-2.5 py-1 rounded-[3px] text-xs font-mono border transition-colors cursor-pointer ${
               smoothTyping
-                ? "bg-[#181E29] text-[#93C5FD] border-[#3B82F6]/40"
-                : "bg-[#12161F] text-[#555F71] border-[#1E2430]"
+                ? "bg-[#17191c] text-white border-[#17191c]"
+                : "bg-white text-[#6b7280] border-[#d8dbdf] hover:border-[#17191c]"
             }`}
             title="开启后模拟 45 字/秒打字机吐字并显示光标"
           >
             {smoothTyping ? "✨ 平滑打字: 开" : "⚡ 平滑打字: 关"}
           </button>
 
-          <div className="h-4 w-[1px] bg-[#1E2430]" />
+          <div className="h-4 w-[1px] bg-[#d8dbdf]" />
 
           <div className="flex items-center gap-2 font-mono text-xs">
-            <span className="text-[#555F71]">seq:</span>
-            <span className="px-2 py-0.5 rounded bg-[#181E29] text-[#10B981] border border-[#1E2430] tabular-nums font-bold">
+            <span className="text-[#6b7280]">seq:</span>
+            <span className="px-2 py-0.5 rounded-[3px] bg-[#f2f3f4] text-[#15803d] border border-[#d8dbdf] tabular-nums font-bold">
               {state.lastSeq}
             </span>
           </div>
