@@ -224,8 +224,12 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
 
             const isLead = seat.role === "lead";
 
-            // P1-2: Check if agentName differs from harness
-            const displayName = seat.agentName || seat.label || seat.seatId.split("/").pop();
+            // P2-1: Consistent user-friendly primary title (label/alias priority), agentName moved to secondary
+            const primaryTitle = seat.label || seat.seatId.split("/").pop();
+            const subtitle = seat.agentName
+              ? `${seat.agentName} · ${seat.seatId}`
+              : `${seat.harness} · ${seat.seatId}`;
+
             const isMismatch = Boolean(
               seat.agentName &&
                 !seat.agentName.toLowerCase().includes(seat.harness.toLowerCase().replace("-code", "")) &&
@@ -333,14 +337,14 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                   </div>
                 </div>
 
-                {/* P1-2: Real Agent Name as primary title */}
-                <div className="text-xs font-medium text-[#E1E4EA] truncate mb-0.5" title={displayName}>
-                  {displayName}
+                {/* P2-1: Label/alias as primary title */}
+                <div className="text-xs font-semibold text-[#E1E4EA] truncate mb-0.5" title={primaryTitle}>
+                  {primaryTitle}
                 </div>
 
-                {/* Secondary subtitle: harness · seatId */}
-                <div className="text-[10px] font-mono text-[#555F71] truncate">
-                  {seat.harness} · {seat.seatId}
+                {/* Secondary subtitle: agentName / harness · seatId */}
+                <div className="text-[10px] font-mono text-[#555F71] truncate" title={subtitle}>
+                  {subtitle}
                 </div>
               </div>
             );

@@ -534,4 +534,65 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     // Routed safely to subThreads
     expect(state.subThreads["tsk_unknown"]?.[0]?.text).toContain("secret internal output");
   });
+
+  it("F3-2 Regression Guard: 25ms time sampling captures >= 20 active flight frames", () => {
+    const seats = {
+      "agent://claude-code/lead": {
+        seatId: "agent://claude-code/lead",
+        harness: "claude-code" as any,
+        role: "lead" as any,
+        status: "idle" as any,
+      },
+      "agent://dsh/worker-1": {
+        seatId: "agent://dsh/worker-1",
+        harness: "dsh" as any,
+        role: "worker" as any,
+        status: "idle" as any,
+      },
+    };
+
+    // 1. Dispatch flight (720ms)
+    const pktDispatch = makePacket(
+      "agent://claude-code/lead",
+      "agent://dsh/worker-1",
+      "dispatch",
+      seats,
+      "t_test_sample"
+    );
+
+    let activeSamplesCount = 0;
+    const sampleIntervalMs = 25;
+    const totalSimulateMs = 1200;
+
+    for (let elapsed = 0; elapsed <= totalSimulateMs; elapsed += sampleIntervalMs) {
+      // Simulate PacketLayer active window: 0 <= elapsed <= durationMs
+      const isPlaneActive = elapsed >= 0 && elapsed <= pktDispatch.durationMs;
+      if (isPlaneActive) {
+        activeSamplesCount++;
+      }
+    }
+
+    // Must capture at least 20 consecutive 25ms samples (prevents regression to 240ms)
+    expect(activeSamplesCount).toBeGreaterThanOrEqual(20);
+    expect(pktDispatch.durationMs / sampleIntervalMs).toBeGreaterThanOrEqual(24);
+
+    // 2. Console -> Lead flight (600ms)
+    const pktConsole = makePacket(
+      "agent://user/console",
+      "agent://claude-code/lead",
+      "dispatch",
+      seats,
+      "t_test_console"
+    );
+
+    let consoleSamples = 0;
+    for (let elapsed = 0; elapsed <= totalSimulateMs; elapsed += sampleIntervalMs) {
+      if (elapsed >= 0 && elapsed <= pktConsole.durationMs) {
+        consoleSamples++;
+      }
+    }
+
+    expect(consoleSamples).toBeGreaterThanOrEqual(20);
+  });
+
 });

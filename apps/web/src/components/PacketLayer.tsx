@@ -214,14 +214,16 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
         const chordDy = toY - fromY;
         const chordDist = Math.sqrt(chordDx * chordDx + chordDy * chordDy);
 
-        // High arch height: approximately half distance (radius of semicircle)
-        const archHeight = Math.min(360, Math.max(140, chordDist * 0.48));
         const midX = (fromX + toX) / 2;
         const midY = (fromY + toY) / 2;
 
-        // Quadratic bezier peak height = (ctrlY - midY) / 2 -> ctrlY = midY - 2 * archHeight!
+        // P2-3: Clamp arch height against available vertical headroom (midY - 40)
+        // so long vertical flights never hit and flatten against y=25
+        const availableHeadroom = Math.max(60, midY - 40);
+        const archHeight = Math.max(60, Math.min(chordDist * 0.48, availableHeadroom));
+
         const ctrlX = midX;
-        const ctrlY = Math.max(25, midY - 2 * archHeight);
+        const ctrlY = Math.max(35, midY - 2 * archHeight);
 
         // Point calculation on semicircle
         const getSemicirclePt = (progress: number) => {
@@ -260,7 +262,15 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
         const angleDeg = (Math.atan2(nextPt.y - currPt.y, nextPt.x - currPt.x) * 180) / Math.PI;
 
         // 3D perspective scale: glides closer to viewer at semicircle apex
-        const scale3D = 1.35 + 0.38 * Math.sin(t * Math.PI);
+        let scale3D = 1.35 + 0.38 * Math.sin(t * Math.PI);
+        let planeOpacity = rawProgress > 0.94 ? (1 - rawProgress) * 16 : 1;
+
+        // P2-2: Landing shrink and quick fade so fuselage doesn't stamp on card text
+        if (rawProgress > 0.92) {
+          const landT = (rawProgress - 0.92) / 0.08;
+          scale3D = Math.max(0.65, scale3D * (1 - landT * 0.4));
+          planeOpacity = Math.max(0, 1 - landT);
+        }
 
         // Full ambient semicircular dashed guide arch
         let fullArchD = "";
@@ -337,7 +347,7 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
           y: currPt.y,
           angleDeg,
           scale3D,
-          opacity: rawProgress > 0.94 ? (1 - rawProgress) * 16 : 1,
+          opacity: planeOpacity,
           color: p.color,
           fullArchD,
           trailD,
