@@ -375,7 +375,7 @@ const MessageBubble: React.FC<{
                 执行依据
               </span>
               <ul className="list-disc list-inside space-y-0.5 font-mono text-[11px] text-[#166534]">
-                {msg.report.evidence.map((ev, i) => (
+                {msg.report.evidence.map((ev: string, i: number) => (
                   <li key={i}>{ev}</li>
                 ))}
               </ul>
@@ -388,7 +388,7 @@ const MessageBubble: React.FC<{
                 交付产物
               </span>
               <div className="flex flex-wrap gap-2">
-                {msg.report.artifacts.map((art, i) => (
+                {msg.report.artifacts.map((art: { path: string; kind: string }, i: number) => (
                   <span
                     key={i}
                     className="px-2 py-1 rounded bg-white border border-[#86efac] font-mono text-[10px] text-[#0e7569]"

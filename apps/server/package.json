@@ -21,6 +21,7 @@
     "@orbit/adapter-dsh": "*",
     "@orbit/adapter-sdk": "*",
     "@orbit/orchestrator": "*",
+    "@orbit/projection": "*",
     "@orbit/protocol": "*",
     "fastify": "^5.2.1",
     "pino": "^10.4.0",

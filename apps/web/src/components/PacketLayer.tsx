@@ -521,28 +521,26 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
         </filter>
       </defs>
 
-      {/* Central Mesh Hub indicator */}
-      {activeViews.some((v) => v.isCrossHarness) && (
+      {/* Central Mesh Hub indicator (only flashes during active cross-harness transit) */}
+      {activeViews.some((v) => v.isCrossHarness && v.hubFlash) && (
         <g
           transform={`translate(${window.innerWidth * 0.5}, ${window.innerHeight * 0.35})`}
           className="transition-all duration-150"
         >
           <circle
-            r="8"
-            fill="#12161F"
-            stroke={hubFlashActive ? "#3B82F6" : "#2E384D"}
-            strokeWidth={hubFlashActive ? "2.5" : "1"}
-            className={hubFlashActive ? "shadow-[0_0_24px_rgba(59,130,246,0.9)]" : ""}
+            r="7"
+            fill="#ffffff"
+            stroke="#0e7569"
+            strokeWidth="2"
+            className="shadow-[0_0_16px_rgba(14,117,105,0.6)]"
           />
-          {hubFlashActive && (
-            <circle
-              r="22"
-              fill="none"
-              stroke="#3B82F6"
-              strokeWidth="2"
-              className="animate-ping"
-            />
-          )}
+          <circle
+            r="20"
+            fill="none"
+            stroke="#0e7569"
+            strokeWidth="1.5"
+            className="animate-ping"
+          />
         </g>
       )}
 
@@ -557,35 +555,25 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
 
         return (
           <g key={pv.id}>
-            {/* 1. 计划航线虚线导轨 (预先铺设) */}
+            {/* 1. 计划航线虚线导轨 (预先铺设微光虚线) */}
             <path
               d={pv.guideD}
               fill="none"
-              stroke="#2E384D"
-              strokeWidth="1.2"
-              strokeDasharray="2 6"
-              opacity="0.45"
+              stroke="#b9bec4"
+              strokeWidth="1"
+              strokeDasharray="3 6"
+              opacity="0.25"
             />
 
-            {/* 2. 随行实线描边航迹 + 柔光底层 */}
-            <path
-              d={pv.haloD}
-              fill="none"
-              stroke={isReturn ? "rgba(16,185,129,0.18)" : "rgba(59,130,246,0.18)"}
-              strokeWidth="5"
-              strokeLinecap="round"
-              strokeDasharray={pv.pathLength}
-              strokeDashoffset={pv.strokeDashoffset}
-              opacity="0.9"
-            />
+            {/* 2. 随行动态虚线航迹 (消退长实线，改用 0.35 柔和虚线) */}
             <path
               d={pv.trailD}
               fill="none"
               stroke={pv.strokeColor}
-              strokeWidth="1.6"
-              strokeDasharray={pv.pathLength}
+              strokeWidth="1.5"
+              strokeDasharray="4 6"
               strokeDashoffset={pv.strokeDashoffset}
-              opacity="0.85"
+              opacity="0.35"
             />
 
             {/* 3. 出手初段速度线 */}

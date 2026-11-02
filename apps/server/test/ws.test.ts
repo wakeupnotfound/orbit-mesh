@@ -135,8 +135,9 @@ describe("WebSocket Protocol (C1-3, C1-4, C1-5, C1-6)", () => {
 
     await instance.server.listen({ host: "127.0.0.1", port: 59995 });
 
-    // Emit 3 events on bus
-    instance.bus.emit({ type: "seat.ready", seatId: "agent://codex/main" });
+    const startSeq = instance.bus.lastSeq;
+
+    // Emit 2 events on bus
     instance.bus.emit({ type: "run.started", runId: "r1", taskId: "t1" });
     instance.bus.emit({ type: "text.delta", runId: "r1", text: "delta 1" });
 
@@ -151,12 +152,12 @@ describe("WebSocket Protocol (C1-3, C1-4, C1-5, C1-6)", () => {
       receivedFrames.push(JSON.parse(data.toString()));
     });
 
-    // Request resume from seq 2
+    // Request resume from startSeq
     ws.send(
       JSON.stringify({
         v: 1,
         type: "resume",
-        payload: { lastSeq: 2 },
+        payload: { lastSeq: startSeq },
       })
     );
 
@@ -167,11 +168,11 @@ describe("WebSocket Protocol (C1-3, C1-4, C1-5, C1-6)", () => {
     );
     expect(helloResumed).toBeDefined();
 
-    // P2-3 verification: frames strictly greater than lastSeq (seq 2 was requested, so only seq 3 is replayed)
+    // P2-3 verification: frames strictly greater than lastSeq
     const replayedSeqs = receivedFrames
       .filter((f) => f.type === "event")
       .map((f) => f.seq);
-    expect(replayedSeqs).toEqual([3, 4]);
+    expect(replayedSeqs).toEqual([startSeq + 1, startSeq + 2]);
 
     ws.close();
     await instance.shutdown();

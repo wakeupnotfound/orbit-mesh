@@ -14,6 +14,8 @@ import type {
   TaskRecord,
   TaskRouter,
 } from "@orbit/orchestrator";
+import type { StoreState } from "@orbit/projection";
+import type { JournalStore } from "./journal.js";
 import { toSeatView, toTaskView } from "./views.js";
 
 export interface WebSocketContext {
@@ -22,6 +24,9 @@ export interface WebSocketContext {
   router: TaskRouter;
   dispatcher: Dispatcher;
   token: string;
+  journal?: JournalStore;
+  getProjection: () => StoreState;
+  updateProjection: (frameOrAction: any) => void;
 }
 
 export function setupWebSocket(
@@ -57,6 +62,20 @@ export function setupWebSocket(
     }
   }
 
+  // B2: Central handler for all authoritative server frames
+  function handleAuthoritativeFrame(frame: ServerFrame) {
+    // 1. Update server-side message and state projection
+    ctx.updateProjection(frame);
+
+    // 2. Append to crash-consistent journal ledger (B2)
+    if (ctx.journal) {
+      ctx.journal.appendFrame(frame.seq, frame);
+    }
+
+    // 3. Broadcast to all active sockets
+    broadcastFrame(frame);
+  }
+
   // P1-2: Single broadcast path for events to activeSockets
   ctx.bus.subscribe((event: AgentEvent, seq: number) => {
     const frame: ServerFrame = {
@@ -65,29 +84,31 @@ export function setupWebSocket(
       type: "event",
       payload: event,
     };
-    broadcastFrame(frame);
+    handleAuthoritativeFrame(frame);
   });
 
-  // P1-3: Broadcast authoritative task state changes to all clients
+  // B2 Fix: Monotonically allocate unique seq for task frames
   ctx.dispatcher.onTaskStateChange = (task: TaskRecord) => {
+    const seq = ctx.bus.nextSeq();
     const frame: ServerFrame = {
       v: 1,
-      seq: ctx.bus.lastSeq,
+      seq,
       type: "task",
       payload: toTaskView(task),
     };
-    broadcastFrame(frame);
+    handleAuthoritativeFrame(frame);
   };
 
-  // P1-1: Broadcast authoritative seat state changes to all clients
+  // B2 Fix: Monotonically allocate unique seq for seat frames
   ctx.registry.onSeatChange = (seat: SeatEntry) => {
+    const seq = ctx.bus.nextSeq();
     const frame: ServerFrame = {
       v: 1,
-      seq: ctx.bus.lastSeq,
+      seq,
       type: "seat",
       payload: toSeatView(seat),
     };
-    broadcastFrame(frame);
+    handleAuthoritativeFrame(frame);
   };
 
   server.get("/ws", { websocket: true }, (socket, req) => {
@@ -106,7 +127,6 @@ export function setupWebSocket(
     }
 
     // 2. Race-free subscription: buffer events before snapshot is sent
-    // Note: Do NOT add to activeSockets yet to prevent double delivery!
     const pendingBuffer: ServerFrame[] = [];
 
     const unsubBuffer = ctx.bus.subscribe((event: AgentEvent, seq: number) => {
@@ -134,9 +154,19 @@ export function setupWebSocket(
       payload: { serverId, resumed: false },
     });
 
-    // P1-3: Include current tasks in snapshot
+    // P1-3 & S1: Include current tasks, seats, and messages in snapshot
     const seats = ctx.registry.list().map(toSeatView);
     const tasks = ctx.dispatcher.listTasks().map(toTaskView);
+    const projection = ctx.getProjection();
+
+    // S1: Cap messages in snapshot to recent 100 + hasMore
+    const allMsgs = projection.messages;
+    const maxSnapshotMessages = 100;
+    const hasMore = allMsgs.length > maxSnapshotMessages;
+    const recentMessages = hasMore
+      ? allMsgs.slice(-maxSnapshotMessages)
+      : allMsgs;
+
     sendFrame({
       v: 1,
       seq: initialLastSeq,
@@ -145,6 +175,9 @@ export function setupWebSocket(
         seats,
         tasks,
         lastSeq: initialLastSeq,
+        messages: recentMessages,
+        subThreads: projection.subThreads,
+        hasMore,
       },
     });
 
@@ -210,11 +243,28 @@ export function setupWebSocket(
               seats: ctx.registry.list().map(toSeatView),
               tasks: ctx.dispatcher.listTasks().map(toTaskView),
               lastSeq: ctx.bus.lastSeq,
+              messages: recentMessages,
+              subThreads: projection.subThreads,
+              hasMore,
             },
           });
         }
+      } else if (frame.type === "history.before") {
+        // S1: Pagination for older messages
+        const { limit = 50 } = frame.payload;
+        const currentMsgs = ctx.getProjection().messages;
+        const older = currentMsgs.slice(0, Math.min(limit, currentMsgs.length));
+        sendFrame({
+          v: 1,
+          seq: ctx.bus.lastSeq,
+          type: "history",
+          payload: {
+            messages: older,
+            hasMore: false,
+          },
+        });
       } else if (frame.type === "send") {
-        // User message modeled as a task from agent://user/console -> lead
+        // User message from agent://user/console -> lead
         const leadSeat = ctx.registry
           .list()
           .find((s) => s.role === "lead");
@@ -233,6 +283,17 @@ export function setupWebSocket(
           return;
         }
 
+        // Record user message in server projection and journal
+        const userMsg = {
+          id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          clientMsgId: frame.payload.clientMsgId,
+          sender: "You",
+          channel: "user" as const,
+          text: frame.payload.text,
+          timestamp: new Date().toLocaleTimeString(),
+        };
+        ctx.updateProjection({ kind: "local", message: userMsg });
+
         try {
           const envelope = ctx.router.createTask({
             from: "agent://user/console",
@@ -250,19 +311,7 @@ export function setupWebSocket(
           };
           ctx.router.registerTaskRecord(record);
 
-          // P2-2: Submit to dispatcher with catch to prevent unhandled rejection on QueueFullError
-          ctx.dispatcher.submit(record).catch((err: any) => {
-            sendFrame({
-              v: 1,
-              seq: ctx.bus.lastSeq,
-              type: "event",
-              payload: {
-                type: "adapter.warn",
-                code: "task.submit_failed",
-                message: err.message,
-              },
-            });
-          });
+          await ctx.dispatcher.submit(record);
         } catch (err: any) {
           sendFrame({
             v: 1,
@@ -270,15 +319,23 @@ export function setupWebSocket(
             type: "event",
             payload: {
               type: "adapter.warn",
-              code: "task.create_failed",
+              code: "task.submit_error",
               message: err.message,
             },
           });
         }
+      } else if (frame.type === "approval") {
+        const optionId =
+          frame.payload.optionId === "allow" ? "allow" : "reject";
+        (ctx.dispatcher as any).respondApproval?.(frame.payload.approvalId, optionId);
       }
     });
 
     socket.on("close", () => {
+      activeSockets.delete(socket);
+    });
+
+    socket.on("error", () => {
       activeSockets.delete(socket);
     });
   });

@@ -17,10 +17,17 @@ import {
 } from "@orbit/orchestrator";
 import type { HarnessKind } from "@orbit/protocol";
 
+import {
+  initialStoreState,
+  reduceAction,
+  type StoreState,
+} from "@orbit/projection";
 import { loadConfig, type OrbitConfig } from "./config.js";
 import { setupWebSocket } from "./ws.js";
 import { setupHttpRoutes } from "./http.js";
 import { setupMcp } from "./mcp.js";
+import os from "node:os";
+import { JournalStore } from "./journal.js";
 
 export interface BootOptions {
   config?: OrbitConfig;
@@ -30,6 +37,8 @@ export interface BootOptions {
   autoListen?: boolean;
   portOverride?: number;
   hostOverride?: string;
+  journalDir?: string;
+  storeMode?: "full" | "metadata";
 }
 
 export interface OrbitServerInstance {
@@ -41,6 +50,7 @@ export interface OrbitServerInstance {
   config: OrbitConfig;
   token: string;
   url: string;
+  journal: JournalStore;
   shutdown: () => Promise<void>;
 }
 
@@ -55,6 +65,51 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   const registry = new SeatRegistry();
   const router = new TaskRouter(registry);
   const dispatcher = new Dispatcher(registry, bus, config.dispatcher);
+
+  // B2: Initialize JournalStore (Append-only ledger, 0600 mode)
+  const defaultDir =
+    process.env.VITEST || process.env.NODE_ENV === "test"
+      ? path.join(os.tmpdir(), `orbit-journal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
+      : path.resolve(".orbit");
+
+  const journal = new JournalStore({
+    dir: opts.journalDir || defaultDir,
+    storeMode: opts.storeMode,
+    logger: opts.logger !== false,
+  });
+  journal.init();
+
+  if (opts.logger !== false) {
+    console.log(
+      `[journal] Event ledger initialized at: ${journal.filePath} (mode: ${journal.storeMode}, 0600)`
+    );
+  }
+
+  // Restore state from journal on startup (S3 / S4)
+  journal.isReplaying = true;
+  const { records, maxSeq } = journal.readValidRecords();
+  bus.setInitialSeq(maxSeq);
+
+  let serverProjection: StoreState = initialStoreState;
+  for (const record of records) {
+    serverProjection = reduceAction(serverProjection, {
+      kind: "frame",
+      frame: record.frame,
+    });
+  }
+  journal.isReplaying = false;
+
+  const getProjection = () => serverProjection;
+  const updateProjection = (frameOrAction: any) => {
+    if (frameOrAction.kind) {
+      serverProjection = reduceAction(serverProjection, frameOrAction);
+    } else {
+      serverProjection = reduceAction(serverProjection, {
+        kind: "frame",
+        frame: frameOrAction,
+      });
+    }
+  };
 
   // Build Fastify Server
   const server = fastify({
@@ -72,6 +127,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     router,
     dispatcher,
     token,
+    journal,
+    getProjection,
+    updateProjection,
   });
 
   setupMcp(server, {
@@ -307,6 +365,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         }
       }
 
+      journal.close();
       await server.close();
       clearTimeout(watchdogTimer);
     } catch {
@@ -325,6 +384,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     config,
     token,
     url,
+    journal,
     shutdown,
   };
 }

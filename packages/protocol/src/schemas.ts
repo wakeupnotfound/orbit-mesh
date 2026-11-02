@@ -172,6 +172,44 @@ export const TaskViewSchema = z.object({
 });
 export type TaskView = z.infer<typeof TaskViewSchema>;
 
+export const ChatMessageSchema = z.object({
+  id: z.string().min(1),
+  runId: z.string().optional(),
+  taskId: z.string().optional(),
+  clientMsgId: z.string().optional(), // S7: for local echo deduplication
+  sender: z.string().min(1),
+  channel: z.enum(["user", "assistant", "thought", "system"]).optional(),
+  text: z.string().optional(),
+  toolCall: z
+    .object({
+      toolCallId: z.string().optional(),
+      name: z.string(),
+      input: z.unknown(),
+      ok: z.boolean().optional(),
+      output: z.unknown().optional(),
+    })
+    .optional(),
+  approval: z
+    .object({
+      approvalId: z.string(),
+      title: z.string(),
+      detail: z.string(),
+    })
+    .optional(),
+  report: AgentReportSchema.optional(),
+  delegation: z
+    .object({
+      taskId: z.string(),
+      toSeatId: z.string(),
+      status: z.enum(["running", "done", "failed"]),
+      startedAt: z.number(),
+      summary: z.string().optional(),
+    })
+    .optional(),
+  timestamp: z.string(),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
 export const ServerFrameSchema = z.discriminatedUnion("type", [
   z.object({
     v: z.literal(1),
@@ -187,6 +225,18 @@ export const ServerFrameSchema = z.discriminatedUnion("type", [
       seats: z.array(SeatViewSchema),
       tasks: z.array(TaskViewSchema),
       lastSeq: z.number().int().nonnegative(),
+      messages: z.array(ChatMessageSchema).optional(),
+      subThreads: z.record(z.string(), z.array(ChatMessageSchema)).optional(),
+      hasMore: z.boolean().optional(),
+    }),
+  }),
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    type: z.literal("history"),
+    payload: z.object({
+      messages: z.array(ChatMessageSchema),
+      hasMore: z.boolean(),
     }),
   }),
   z.object({
@@ -214,7 +264,10 @@ export const ClientFrameSchema = z.discriminatedUnion("type", [
   z.object({
     v: z.literal(1),
     type: z.literal("send"),
-    payload: z.object({ text: z.string().min(1) }),
+    payload: z.object({
+      text: z.string().min(1),
+      clientMsgId: z.string().optional(),
+    }),
   }),
   z.object({
     v: z.literal(1),
@@ -225,6 +278,14 @@ export const ClientFrameSchema = z.discriminatedUnion("type", [
     v: z.literal(1),
     type: z.literal("approval"),
     payload: z.object({ approvalId: z.string().min(1), optionId: z.string().min(1) }),
+  }),
+  z.object({
+    v: z.literal(1),
+    type: z.literal("history.before"),
+    payload: z.object({
+      beforeSeq: z.number().int().positive(),
+      limit: z.number().int().positive().default(50),
+    }),
   }),
 ]);
 export type ClientFrame = z.infer<typeof ClientFrameSchema>;

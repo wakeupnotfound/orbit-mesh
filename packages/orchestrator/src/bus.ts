@@ -16,8 +16,19 @@ export class EventBus {
     return this.seq;
   }
 
+  setInitialSeq(initialSeq: number): void {
+    this.seq = Math.max(this.seq, initialSeq);
+  }
+
+  nextSeq(): number {
+    return ++this.seq;
+  }
+
   emit(event: AgentEvent & { seq?: number }): void {
-    const currentSeq = ++this.seq;
+    const currentSeq = event.seq ?? ++this.seq;
+    if (event.seq && event.seq > this.seq) {
+      this.seq = event.seq;
+    }
     const sequencedEvent: AgentEvent & { seq: number } = {
       ...event,
       seq: currentSeq,
