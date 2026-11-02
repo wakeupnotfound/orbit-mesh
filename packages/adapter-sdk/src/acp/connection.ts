@@ -96,6 +96,7 @@ export class AcpConnection {
           cwd: opts.cwd,
           env: opts.env ? { ...process.env, ...opts.env } : process.env,
           stdio: ["pipe", "pipe", "pipe"],
+          detached: process.platform !== "win32",
         });
       } catch (err) {
         reject(err);
@@ -516,19 +517,24 @@ export class AcpConnection {
     // Wait for graceful exit
     const exitedGracefully = await waitForExit(gracefulMs);
     if (!exitedGracefully) {
-      // 2. Escalation 1: SIGTERM
-      try {
-        this.child.kill("SIGTERM");
-      } catch {
-        // Ignore
+      // 2. Escalation 1: SIGTERM to process group (kills npm exec -> node claude-code-acp whole tree)
+      const pid = this.child.pid;
+      if (pid) {
+        try {
+          process.kill(-pid, "SIGTERM");
+        } catch {
+          try { this.child.kill("SIGTERM"); } catch {}
+        }
       }
       const exitedTerm = await waitForExit(termMs);
       if (!exitedTerm) {
-        // 3. Escalation 2: SIGKILL
-        try {
-          this.child.kill("SIGKILL");
-        } catch {
-          // Ignore
+        // 3. Escalation 2: SIGKILL to process group
+        if (pid) {
+          try {
+            process.kill(-pid, "SIGKILL");
+          } catch {
+            try { this.child.kill("SIGKILL"); } catch {}
+          }
         }
         await waitForExit(killMs);
       }

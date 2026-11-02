@@ -194,6 +194,7 @@ export class DshAdapter implements AgentAdapter {
           ...seat.spec.env,
         },
         stdio: ["pipe", "pipe", "pipe"],
+        detached: process.platform !== "win32",
       });
       child.stdin?.end(promptText, "utf8");
     } catch (err: unknown) {
@@ -381,18 +382,23 @@ export class DshAdapter implements AgentAdapter {
       seat.status = "idle";
       seat.lastSeenAt = new Date().toISOString();
 
-      try {
-        active.child.kill("SIGTERM");
-      } catch {
-        // Ignore
+      const pid = active.child.pid;
+      if (pid) {
+        try {
+          process.kill(-pid, "SIGTERM");
+        } catch {
+          try { active.child.kill("SIGTERM"); } catch {}
+        }
       }
 
       // 500ms timeout -> SIGKILL
       const killTimer = setTimeout(() => {
-        try {
-          active.child.kill("SIGKILL");
-        } catch {
-          // Ignore
+        if (pid) {
+          try {
+            process.kill(-pid, "SIGKILL");
+          } catch {
+            try { active.child.kill("SIGKILL"); } catch {}
+          }
         }
       }, 500);
       killTimer.unref();

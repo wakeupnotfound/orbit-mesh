@@ -58,6 +58,7 @@ export interface SeatHandle {
     version?: string;
     title?: string;
   };
+  readonly pid?: number;
 }
 
 export interface AgentAdapter {

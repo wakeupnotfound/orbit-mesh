@@ -6,38 +6,65 @@ async function main() {
   let configPath: string | undefined;
   let portOverride: number | undefined;
   let hostOverride: string | undefined;
+  let webDistDir: string | undefined;
+  let homeDir: string | undefined;
+  let readyJson = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--config" && args[i + 1]) {
       configPath = args[i + 1];
       i++;
-    } else if (args[i] === "--port" && args[i + 1]) {
+    } else if (args[i] === "--port" && args[i + 1] !== undefined) {
       portOverride = parseInt(args[i + 1]!, 10);
       i++;
     } else if (args[i] === "--host" && args[i + 1]) {
       hostOverride = args[i + 1];
       i++;
+    } else if (args[i] === "--web-dist" && args[i + 1]) {
+      webDistDir = args[i + 1];
+      i++;
+    } else if (args[i] === "--home" && args[i + 1]) {
+      homeDir = args[i + 1];
+      i++;
+    } else if (args[i] === "--ready-json") {
+      readyJson = true;
     }
   }
 
   const instance = await bootServer({
     configPath,
-    logger: true,
+    logger: !readyJson,
     autoListen: true,
     portOverride,
     hostOverride,
+    webDistDir,
+    homeDir,
   });
 
-  console.log("==================================================");
-  console.log("  ORBIT MESH SERVER STARTED");
-  console.log(`  Console URL: ${instance.url}`);
-  console.log("==================================================");
+  if (readyJson) {
+    // T1-1 & §5: Exactly ONE clean JSON line for Rust sidecar to parse port and token
+    console.log(
+      JSON.stringify({
+        orbitReady: true,
+        port: instance.port,
+        token: instance.token,
+        url: instance.url,
+      })
+    );
+  } else {
+    console.log("==================================================");
+    console.log("  ORBIT MESH SERVER STARTED");
+    console.log(`  Console URL: ${instance.url}`);
+    console.log("==================================================");
+  }
 
   let isStopping = false;
   const handleSignal = async (sig: string) => {
     if (isStopping) return;
     isStopping = true;
-    console.log(`\nReceived ${sig}, shutting down gracefully (max 10s)...`);
+    if (!readyJson) {
+      console.log(`\nReceived ${sig}, shutting down gracefully (max 10s)...`);
+    }
     await instance.shutdown();
     process.exit(0);
   };
@@ -47,6 +74,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("Fatal startup error:", err);
+  console.error("Fatal startup error:", err.message || err);
   process.exit(1);
 });

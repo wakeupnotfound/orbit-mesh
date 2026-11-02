@@ -28,6 +28,11 @@ import { setupHttpRoutes } from "./http.js";
 import { setupMcp } from "./mcp.js";
 import os from "node:os";
 import { JournalStore } from "./journal.js";
+import {
+  reclaimOrphanChildren,
+  registerChild,
+  unregisterChild,
+} from "./process-manager.js";
 
 export interface BootOptions {
   config?: OrbitConfig;
@@ -38,6 +43,8 @@ export interface BootOptions {
   portOverride?: number;
   hostOverride?: string;
   journalDir?: string;
+  homeDir?: string;
+  webDistDir?: string;
   storeMode?: "full" | "metadata";
 }
 
@@ -49,6 +56,7 @@ export interface OrbitServerInstance {
   dispatcher: Dispatcher;
   config: OrbitConfig;
   token: string;
+  port: number;
   url: string;
   journal: JournalStore;
   getProjection: () => StoreState;
@@ -69,13 +77,19 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   const dispatcher = new Dispatcher(registry, bus, config.dispatcher);
 
   // B2: Initialize JournalStore (Append-only ledger, 0600 mode)
-  const defaultDir =
-    process.env.VITEST || process.env.NODE_ENV === "test"
+  const resolvedHome =
+    opts.homeDir ||
+    opts.journalDir ||
+    process.env.ORBIT_HOME ||
+    (process.env.VITEST || process.env.NODE_ENV === "test"
       ? path.join(os.tmpdir(), `orbit-journal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
-      : path.resolve(".orbit");
+      : path.resolve(".orbit"));
+
+  // S4 & Orphan Reclamation: clean any dead processes left from previous crash
+  reclaimOrphanChildren(resolvedHome, opts.logger !== false);
 
   const journal = new JournalStore({
-    dir: opts.journalDir || defaultDir,
+    dir: resolvedHome,
     storeMode: opts.storeMode,
     logger: opts.logger !== false,
   });
@@ -120,7 +134,13 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
 
   await server.register(fastifyWebsocket);
 
-  const webDistPath = path.resolve(process.cwd(), "apps/web/dist");
+  const webDistPath = opts.webDistDir
+    ? path.resolve(opts.webDistDir)
+    : path.resolve(process.cwd(), "apps/web/dist");
+
+  if (opts.webDistDir && !existsSync(webDistPath)) {
+    throw new Error(`Web distribution directory not found at: "${webDistPath}"`);
+  }
 
   // Setup WS, HTTP, and MCP routes FIRST so they take precedence over static file serving
   setupWebSocket(server, {
@@ -294,6 +314,15 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       entry.label = seatCfg.label;
       entry.cwd = seatCfg.cwd;
 
+      if (handle.pid) {
+        registerChild(journal.dir, {
+          pid: handle.pid,
+          command: seatCfg.harness,
+          seatId: seatCfg.seatId,
+          startedAt: new Date().toISOString(),
+        });
+      }
+
       if (
         handle.agentInfo?.name &&
         !handle.agentInfo.name.toLowerCase().includes(seatCfg.harness.toLowerCase())
@@ -361,6 +390,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       }
 
       for (const seat of registry.list()) {
+        if (seat.handle.pid) {
+          unregisterChild(journal.dir, seat.handle.pid);
+        }
         const adapter = registry.getAdapter(seat.adapterId);
         if (adapter) {
           await adapter.dispose(seat.handle).catch(() => {});
@@ -385,6 +417,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     dispatcher,
     config,
     token,
+    port: actualPort,
     url,
     journal,
     getProjection,
