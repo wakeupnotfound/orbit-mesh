@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import { bootServer } from "./boot.js";
 
 async function main() {
@@ -9,6 +10,7 @@ async function main() {
   let webDistDir: string | undefined;
   let homeDir: string | undefined;
   let readyJson = false;
+  let isSidecar = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--config" && args[i + 1]) {
@@ -28,6 +30,8 @@ async function main() {
       i++;
     } else if (args[i] === "--ready-json") {
       readyJson = true;
+    } else if (args[i] === "--sidecar") {
+      isSidecar = true;
     }
   }
 
@@ -73,15 +77,29 @@ async function main() {
   process.once("SIGTERM", () => handleSignal("SIGTERM"));
 
   // A: Stdin EOF watchdog for sidecar mode.
+  // Explicit opt-in via --sidecar.
   // When Tauri (the parent) dies or is killed (even SIGKILL), OS kernel closes stdin pipe (EOF).
-  // Resuming stdin and listening to 'end'/'close' guarantees sidecar self-termination.
-  if (readyJson || !process.stdin.isTTY) {
-    process.stdin.resume();
-    const handleStdinEof = async () => {
-      await handleSignal("stdin EOF (parent process terminated)");
-    };
-    process.stdin.on("end", handleStdinEof);
-    process.stdin.on("close", handleStdinEof);
+  // We explicitly require --sidecar (and verify stdin is an active pipe/FIFO) so non-TTY runs
+  // (Docker, systemd, nohup, < /dev/null, CI background) are never prematurely killed.
+  if (isSidecar) {
+    let shouldWatch = true;
+    try {
+      const stat = fs.fstatSync(0);
+      if (!stat.isFIFO() && !stat.isSocket()) {
+        shouldWatch = false;
+      }
+    } catch {
+      // Ignore if fstatSync is unavailable
+    }
+
+    if (shouldWatch) {
+      process.stdin.resume();
+      const handleStdinEof = async () => {
+        await handleSignal("stdin EOF (parent process terminated)");
+      };
+      process.stdin.on("end", handleStdinEof);
+      process.stdin.on("close", handleStdinEof);
+    }
   }
 }
 

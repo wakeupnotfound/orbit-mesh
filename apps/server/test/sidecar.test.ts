@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { spawn } from "node:child_process";
 import { bootServer } from "../src/boot.js";
 import {
   reclaimOrphanChildren,
@@ -136,4 +137,65 @@ describe("T1-1 Server Sidecar Switches & Orphan Reclamation", () => {
     await instance2.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  it("P2: non-TTY startup without --sidecar (e.g. stdio: ignore, nohup, Docker, < /dev/null) survives past 3s", async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-nontty-test-"));
+    const serverBin = path.resolve(import.meta.dirname, "../dist/index.js");
+
+    const child = spawn(process.execPath, [serverBin, "--port", "0", "--home", tmpHome], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, NODE_ENV: "test" },
+    });
+
+    let exited = false;
+    child.on("exit", () => {
+      exited = true;
+    });
+
+    // Wait 3200ms
+    await new Promise((r) => setTimeout(r, 3200));
+
+    // Must still be alive!
+    expect(exited).toBe(false);
+    expect(child.exitCode).toBeNull();
+
+    // Clean up
+    child.kill("SIGTERM");
+    await new Promise((r) => setTimeout(r, 500));
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }, 10000);
+
+  it("P1 & P2: with --sidecar, closing stdin pipe triggers immediate graceful termination", async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sidecar-eof-test-"));
+    const serverBin = path.resolve(import.meta.dirname, "../dist/index.js");
+
+    const child = spawn(
+      process.execPath,
+      [serverBin, "--sidecar", "--port", "0", "--home", tmpHome, "--ready-json"],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, NODE_ENV: "test" },
+      }
+    );
+
+    // Wait 500ms for server to boot and report ready
+    await new Promise((r) => setTimeout(r, 500));
+    expect(child.exitCode).toBeNull();
+
+    // Now simulate parent process dying: close stdin pipe (EOF)
+    child.stdin.end();
+
+    // Wait up to 2000ms for child to self-terminate via stdin EOF watchdog
+    let exited = false;
+    await new Promise<void>((resolve) => {
+      child.on("exit", () => {
+        exited = true;
+        resolve();
+      });
+      setTimeout(resolve, 2000);
+    });
+
+    expect(exited).toBe(true);
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }, 10000);
 });

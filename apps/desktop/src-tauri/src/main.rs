@@ -108,6 +108,7 @@ fn main() {
                         .env("PATH", full_path)
                         .env("ORBIT_HOME", &app_data_str)
                         .args([
+                            "--sidecar",
                             "--web-dist",
                             &web_dist_str,
                             "--home",
