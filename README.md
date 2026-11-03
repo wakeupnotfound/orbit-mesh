@@ -1,5 +1,9 @@
 # Orbit Mesh
 
+[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
+[![Test](https://img.shields.io/badge/tests-164%20passed-brightgreen.svg)]()
+
 > **左边一个 Claude Code，右边一个 Codex，中间一句自然语言，任务飞过去、干完、回来，全程可见。**
 
 Orbit Mesh 是面向异构 AI Agent 的多席位协作编排系统与桌面控制台（SwarmDeck）。它让不同的编码 Agent（Claude Code、Codex、DeepSeek Harness 等）通过标准化协议（ACP / MCP）组成编排网格，在同一舞台上实现分工派活、任务级联、成果复核与全程动效可视化。
@@ -152,6 +156,18 @@ npm run tauri dev
   ]
 }
 ```
+
+---
+
+## 已知限制与边界 (Known Limitations)
+
+1. **宿主运行时依赖**：桌面端 Sidecar 采用独立二进制编译，但外部 Agent 适配器需要本地已安装 Node.js 20+ 及对应 CLI 工具（如 Claude Code CLI、Codex CLI 或 DeepSeek Harness）。
+2. **macOS 未签名提示**：v0.1.0 构建产物未附带 Apple 开发者签名。在独立分发双击提示拦截时，请在终端执行：
+   ```bash
+   xattr -d com.apple.quarantine /Applications/Orbit\ Mesh.app
+   ```
+3. **单机架构设计**：v0.1.0 专注于单机进程编排网格（运行于 `127.0.0.1`，不暴露公网未授权端口）；跨机多节点 Relay 规划于后续演进。
+4. **上下文指标上报**：席位上下文仪表依赖底层 Harness 是否支持 ACP `usage_update` 上报（Codex 与 DSH 正常上报；部分版本如当前 Claude Code ACP v0.16 未发送此事件，席位卡片会以 `—` 或说明空态展示）。
 
 ---
 

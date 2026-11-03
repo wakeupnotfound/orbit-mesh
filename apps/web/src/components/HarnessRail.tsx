@@ -229,7 +229,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                     <span className="truncate max-w-[130px]" title={sess.workspace}>
                       📁 {sess.workspace.split("/").pop() || sess.workspace}
                     </span>
-                    <span>{sess.messageCount !== undefined && sess.messageCount !== null ? `${sess.messageCount} 消息` : "— 消息"}</span>
+                    <span>{sess.messageCount !== undefined && sess.messageCount !== null ? `${sess.messageCount} 轮对话` : "— 轮对话"}</span>
                   </div>
                 </div>
               );
