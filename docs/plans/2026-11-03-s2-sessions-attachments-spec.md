@@ -64,7 +64,7 @@ interface SessionMeta {
 ### 2.1 存储与限制
 
 ```text
-\${ORBIT_HOME}/attachments/<sessionId>/<sha256>.<ext>
+${ORBIT_HOME}/attachments/<sessionId>/<sha256>.<ext>
 ```
 
 | 限制 | 值 | 理由 |
