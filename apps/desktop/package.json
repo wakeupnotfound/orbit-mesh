@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "build:sidecar": "node scripts/build-sidecar.mjs",
-    "tauri": "tauri"
+    "dev": "node scripts/run-tauri.mjs dev",
+    "build": "node scripts/run-tauri.mjs build",
+    "tauri": "node scripts/run-tauri.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
