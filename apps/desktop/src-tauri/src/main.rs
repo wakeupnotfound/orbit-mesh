@@ -91,6 +91,35 @@ fn main() {
                 let web_dist_str = resource_web.to_string_lossy().to_string();
                 let app_data_str = app_data_dir.to_string_lossy().to_string();
 
+                // F6-P0-2: First run — seed <appData>/orbit.config.json from the bundled example
+                // so the sidecar never boots with zero harnesses (cwd of a Finder-launched app
+                // is "/", so ./orbit.config.json would never be found).
+                let config_path = app_data_dir.join("orbit.config.json");
+                if !config_path.exists() {
+                    let example = app
+                        .path()
+                        .resource_dir()
+                        .map(|r| r.join("orbit.config.example.json"));
+                    if let Ok(example_path) = example {
+                        match std::fs::copy(&example_path, &config_path) {
+                            Ok(_) => {
+                                eprintln!(
+                                    "[desktop] Seeded default config: {}",
+                                    config_path.display()
+                                );
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "[desktop] Failed to seed config from {}: {}",
+                                    example_path.display(),
+                                    e
+                                );
+                            }
+                        }
+                    }
+                }
+                let config_str = config_path.to_string_lossy().to_string();
+
                 let sidecar_holder = sidecar_holder.clone();
 
                 // 3. Spawn orbit-server sidecar asynchronously
@@ -109,6 +138,8 @@ fn main() {
                         .env("ORBIT_HOME", &app_data_str)
                         .args([
                             "--sidecar",
+                            "--config",
+                            &config_str,
                             "--web-dist",
                             &web_dist_str,
                             "--home",

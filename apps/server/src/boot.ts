@@ -26,7 +26,7 @@ import {
   reduceAction,
   type StoreState,
 } from "@orbit/projection";
-import { loadConfig, type OrbitConfig } from "./config.js";
+import { loadConfigDetailed, type OrbitConfig } from "./config.js";
 import { setupWebSocket } from "./ws.js";
 import { setupHttpRoutes } from "./http.js";
 import { setupMcp } from "./mcp.js";
@@ -46,6 +46,8 @@ export interface BootOptions {
   configPath?: string;
   adaptersOverride?: Map<string, AgentAdapter>;
   logger?: boolean;
+  /** F6-review-P1: stderr diagnostics (zero-harness warning, probe results). Defaults to logger ?? true; set true explicitly for sidecar mode. */
+  diagnostics?: boolean;
   autoListen?: boolean;
   portOverride?: number;
   hostOverride?: string;
@@ -74,7 +76,25 @@ export interface OrbitServerInstance {
 }
 
 export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerInstance> {
-  const config = opts.config ?? loadConfig(opts.configPath);
+  const loaded = loadConfigDetailed(opts.configPath);
+  const config = opts.config ?? loaded.config;
+  // Diagnostics default to the logger setting; sidecar passes diagnostics: true explicitly
+  // because its stdout must stay clean while stderr diagnostics remain live.
+  const diagnostics = opts.diagnostics ?? (opts.logger !== false);
+
+  // F6-P0-1: When no harness is configured, say so loudly at startup instead of failing later
+  // with a cryptic "Adapter not available" when the user tries to add a seat.
+  if (diagnostics && Object.keys(config.harnesses).length === 0) {
+    const searched = loaded.searchedPaths.map((p) => `  - ${p}`).join("\n");
+    console.warn(
+      `\n` +
+      `[warn] No harness configured. Searched:\n` +
+      searched +
+      `\n` +
+      `  Orbit will start with 0 agents: adding seats will fail until a harness is configured.\n` +
+      `  Fix: copy orbit.config.example.json to ~/.orbit/config.json (or pass --config <path>).\n`
+    );
+  }
   const token =
     config.server.token === "auto"
       ? randomBytes(16).toString("hex")
@@ -357,7 +377,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         console.log(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
       }
     } catch (err: any) {
-      if (opts.logger !== false) {
+      if (diagnostics) {
         console.warn(`[${harnessName}] Harness unavailable: ${err.message}; skipping`);
       }
     }
@@ -448,7 +468,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         handle.agentInfo?.name &&
         !handle.agentInfo.name.toLowerCase().includes(seatCfg.harness.toLowerCase())
       ) {
-        if (opts.logger !== false) {
+        if (diagnostics) {
           console.warn(
             `[${seatCfg.harness}] Agent name "${handle.agentInfo.name}" differs from configured harness "${seatCfg.harness}"`
           );
@@ -459,7 +479,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         console.log(`[${seatCfg.harness}] Seat ${seatCfg.seatId} created and registered (role: ${seatCfg.role})`);
       }
     } catch (err: any) {
-      if (opts.logger !== false) {
+      if (diagnostics) {
         console.warn(`[${seatCfg.harness}] Failed to create seat ${seatCfg.seatId}: ${err.message}; registered as offline`);
       }
       const existing = registry.get(seatCfg.seatId);

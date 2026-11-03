@@ -28,7 +28,8 @@
       "binaries/orbit-server"
     ],
     "resources": {
-      "../../web/dist": "web"
+      "../../web/dist": "web",
+      "../../../orbit.config.example.json": "orbit.config.example.json"
     },
     "macOS": {
       "minimumSystemVersion": "11.0"

@@ -414,7 +414,29 @@ export function setupHttpRoutes(
 
     const adapter = ctx.registry.getAdapter(body.harness);
     if (!adapter) {
-      reply.status(400).send({ error: `Adapter for harness "${body.harness}" not available` });
+      // F6-P0-1: Do not leak internal "adapter" vocabulary; tell the user what to do next.
+      const available = Array.from(ctx.availableHarnesses || []);
+      const configuredCount = Object.keys(ctx.config.harnesses).length;
+      const hint = configuredCount === 0
+        ? "当前服务未配置任何 harness。请在 orbit.config.json 的 harnesses 里添加后重启服务。"
+        : `该 harness 未在当前服务中启用。可用: ${available.length > 0 ? available.join(", ") : "(无，配置的 harness 均探测失败)"}。请在 orbit.config.json 中添加后重启服务。`;
+      reply.status(400).send({
+        error: `Harness "${body.harness}" 未在当前服务配置中`,
+        available,
+        hint,
+      });
+      return;
+    }
+
+    if (!ctx.availableHarnesses?.has(body.harness)) {
+      // F6: configured but probe() failed at startup — fail fast with the reason instead of a
+      // cryptic createSeat crash later.
+      const available = Array.from(ctx.availableHarnesses || []);
+      reply.status(503).send({
+        error: `Harness "${body.harness}" 已配置但启动探测失败`,
+        available,
+        hint: "检查该 harness 的 command 是否可执行、依赖是否安装，然后重启服务。详情见服务端启动日志。",
+      });
       return;
     }
 

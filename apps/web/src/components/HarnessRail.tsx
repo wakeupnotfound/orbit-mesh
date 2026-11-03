@@ -78,7 +78,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
   onAddSeat,
   onSetRole,
   onRemoveSeat,
-  availableHarnesses = ["claude-code", "codex", "dsh"],
+  availableHarnesses = [],
 }) => {
   const seatList = Object.values(seats);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -87,7 +87,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
   const [editingTitle, setEditingTitle] = useState("");
 
   // Form states
-  const [newHarness, setNewHarness] = useState(availableHarnesses[0] || "dsh");
+  const [newHarness, setNewHarness] = useState(availableHarnesses[0] || "");
   const [newSeatId, setNewSeatId] = useState("");
   const [newLabel, setNewLabel] = useState("");
   const [newRole, setNewRole] = useState<"lead" | "worker">("worker");
@@ -97,9 +97,13 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
   const handleOpenAddForm = () => {
     setShowAddForm(!showAddForm);
     setFormError("");
-    const defaultHarness = availableHarnesses[0] || "dsh";
+    const defaultHarness = availableHarnesses[0] || "";
     setNewHarness(defaultHarness);
-    setNewSeatId(`agent://${defaultHarness}/worker-${Date.now().toString().slice(-3)}`);
+    setNewSeatId(
+      defaultHarness
+        ? `agent://${defaultHarness}/worker-${Date.now().toString().slice(-3)}`
+        : ""
+    );
   };
 
   const handleHarnessChange = (h: string) => {
@@ -109,6 +113,10 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (availableHarnesses.length === 0) {
+      setFormError("当前服务未配置任何 harness，无法添加座位");
+      return;
+    }
     if (!newSeatId.trim()) {
       setFormError("Seat ID 不能为空");
       return;
@@ -271,20 +279,27 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
             <span className="text-[10px] text-[#6b7280] font-mono">热插拔接入</span>
           </div>
 
-          <div>
-            <label className="text-[10px] text-[#6b7280] font-mono uppercase block mb-1">选择 Harness</label>
-            <select
-              value={newHarness}
-              onChange={(e) => handleHarnessChange(e.target.value)}
-              className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2.5 py-1 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] font-mono"
-            >
-              {availableHarnesses.map((h) => (
-                <option key={h} value={h}>
-                  {HARNESS_CONFIG[h]?.label || h}
-                </option>
-              ))}
-            </select>
-          </div>
+          {availableHarnesses.length === 0 ? (
+            <div className="p-3 rounded-[5px] bg-[#f6f7f8] border border-[#d8dbdf] text-[11px] font-mono text-[#6b7280] space-y-1">
+              <div className="text-[#17191c] font-semibold">当前服务未配置任何 harness。</div>
+              <div>请在 orbit.config.json 的 harnesses 中添加（可从 orbit.config.example.json 复制），然后重启服务。</div>
+            </div>
+          ) : (
+            <div>
+              <label className="text-[10px] text-[#6b7280] font-mono uppercase block mb-1">选择 Harness</label>
+              <select
+                value={newHarness}
+                onChange={(e) => handleHarnessChange(e.target.value)}
+                className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2.5 py-1 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] font-mono"
+              >
+                {availableHarnesses.map((h) => (
+                  <option key={h} value={h}>
+                    {HARNESS_CONFIG[h]?.label || h}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="text-[10px] text-[#6b7280] font-mono uppercase block mb-1">座位 ID (seatId)</label>
@@ -335,7 +350,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || availableHarnesses.length === 0}
               className="px-3 py-0.5 rounded-[3px] bg-[#17191c] hover:bg-[#2a2e33] text-white text-[11px] font-mono font-medium cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? "创建中…" : "添加"}

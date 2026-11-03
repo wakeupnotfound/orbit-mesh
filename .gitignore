@@ -18,3 +18,9 @@ apps/desktop/src-tauri/binaries/
 apps/desktop/src-tauri/target/
 .cargo/
 .rustup/
+
+# DSH ops update locks
+.dsh-ops-update-*.lock
+
+# RSI memory locks
+.rsi/**/.dsh-ops-update-*.lock

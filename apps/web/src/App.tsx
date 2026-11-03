@@ -247,11 +247,8 @@ export const App: React.FC = () => {
     });
   };
 
-  const [availableHarnesses, setAvailableHarnesses] = useState<string[]>([
-    "claude-code",
-    "codex",
-    "dsh",
-  ]);
+  // F6-P1: Start empty and let /api/bootstrap decide. Never pretend harnesses exist.
+  const [availableHarnesses, setAvailableHarnesses] = useState<string[]>([]);
 
   useEffect(() => {
     const origin =
@@ -261,7 +258,7 @@ export const App: React.FC = () => {
     fetch("/api/bootstrap", { headers: { Origin: origin } })
       .then((res) => res.json())
       .then((data) => {
-        if (data.harnesses && Array.isArray(data.harnesses) && data.harnesses.length > 0) {
+        if (data.harnesses && Array.isArray(data.harnesses)) {
           setAvailableHarnesses(data.harnesses);
         }
       })

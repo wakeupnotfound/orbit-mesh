@@ -37,7 +37,12 @@ async function main() {
 
   const instance = await bootServer({
     configPath,
+    // F6-review-P1: ready-json silences only the human-readable fastify banner (pino writes
+    // to stdout and would pollute the ready JSON channel). Diagnostics — the zero-harness
+    // warning, probe failures, orphan reclamation — go to stderr via console.warn/log and
+    // MUST stay on in sidecar mode.
     logger: !readyJson,
+    diagnostics: true,
     autoListen: true,
     portOverride,
     hostOverride,
