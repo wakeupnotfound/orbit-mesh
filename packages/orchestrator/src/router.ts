@@ -37,6 +37,8 @@ export class TaskRouter {
     to: string;
     intent: Intent;
     goal: string;
+    sessionId?: string;
+    attachments?: any[];
     context?: Record<string, unknown>;
     constraints?: Partial<Constraints>;
     parentTaskId?: string | null;
@@ -142,6 +144,8 @@ export class TaskRouter {
     const envelope = TaskEnvelopeSchema.parse({
       taskId,
       parentTaskId: input.parentTaskId ?? null,
+      sessionId: input.sessionId,
+      attachments: input.attachments,
       from: input.from,
       to: input.to,
       intent: input.intent,

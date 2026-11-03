@@ -2,8 +2,12 @@ import { randomBytes } from "node:crypto";
 import fastify, { type FastifyInstance } from "fastify";
 import fastifyWebsocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
+import fastifyMultipart from "@fastify/multipart";
 import path from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
+import { SessionStore } from "./session-store.js";
+import { AttachmentStore } from "./attachment-store.js";
+import { toSeatView } from "./views.js";
 
 import type { AgentAdapter } from "@orbit/adapter-sdk";
 import { AcpAdapter } from "@orbit/adapter-acp";
@@ -62,8 +66,10 @@ export interface OrbitServerInstance {
   port: number;
   url: string;
   journal: JournalStore;
-  getProjection: () => StoreState;
-  updateProjection: (frameOrAction: any) => void;
+  sessionStore: SessionStore;
+  attachmentStore: AttachmentStore;
+  getProjection: (sessionId?: string) => StoreState;
+  updateProjection: (frameOrAction: any, sessionId?: string) => void;
   shutdown: () => Promise<void>;
 }
 
@@ -121,13 +127,64 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     );
   }
 
-  // Restore state from journal on startup (S3 / S4)
+  // S2: Initialize SessionStore and AttachmentStore
+  const sessionStore = new SessionStore({
+    orbitHome: resolvedHome,
+    defaultWorkspace: config.seats[0]?.cwd || process.cwd(),
+    logger: opts.logger !== false,
+  });
+  sessionStore.init();
+
+  const attachmentStore = new AttachmentStore({
+    orbitHome: resolvedHome,
+  });
+  attachmentStore.init();
+
+  // S2-4: Cache projections partitioned by sessionId
+  const sessionProjections = new Map<string, StoreState>();
+
+  const getProjection = (sessionId?: string): StoreState => {
+    const sid = sessionId || sessionStore.getActive().id;
+    let proj = sessionProjections.get(sid);
+    if (!proj) {
+      const sess = sessionStore.get(sid);
+      proj = {
+        ...initialStoreState,
+        sessionId: sid,
+        workspace: sess?.workspace || process.cwd(),
+        seats: Object.fromEntries(registry.list().map((s) => [s.seatId, toSeatView(s)])),
+      };
+      sessionProjections.set(sid, proj);
+    }
+    return proj;
+  };
+
+  const updateProjection = (frameOrAction: any, sessionId?: string) => {
+    const sid =
+      sessionId ||
+      frameOrAction.frame?.sessionId ||
+      frameOrAction.message?.sessionId ||
+      sessionStore.getActive().id;
+
+    let current = getProjection(sid);
+    if (frameOrAction.kind) {
+      current = reduceAction(current, frameOrAction);
+    } else {
+      current = reduceAction(current, {
+        kind: "frame",
+        frame: frameOrAction,
+      });
+    }
+    sessionProjections.set(sid, current);
+  };
+
+  // Restore state from journal on startup (S3 / S4 & S2-1)
   journal.isReplaying = true;
   const { records, maxSeq } = journal.readValidRecords();
   bus.setInitialSeq(maxSeq);
 
-  let serverProjection: StoreState = initialStoreState;
   for (const record of records) {
+    const sid = record.sessionId || "sess_legacy";
     const frameWithTs =
       record.frame.type === "event" || record.frame.type === "chat"
         ? {
@@ -139,31 +196,37 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
           }
         : record.frame;
 
-    serverProjection = reduceAction(serverProjection, {
+    let proj = sessionProjections.get(sid);
+    if (!proj) {
+      const sess = sessionStore.get(sid);
+      proj = {
+        ...initialStoreState,
+        sessionId: sid,
+        workspace: sess?.workspace || process.cwd(),
+        seats: Object.fromEntries(registry.list().map((s) => [s.seatId, toSeatView(s)])),
+      };
+    }
+    proj = reduceAction(proj, {
       kind: "frame",
       frame: frameWithTs as any,
     });
+    sessionProjections.set(sid, proj);
+    sessionStore.touch(sid, record.seq);
   }
   journal.isReplaying = false;
-
-  const getProjection = () => serverProjection;
-  const updateProjection = (frameOrAction: any) => {
-    if (frameOrAction.kind) {
-      serverProjection = reduceAction(serverProjection, frameOrAction);
-    } else {
-      serverProjection = reduceAction(serverProjection, {
-        kind: "frame",
-        frame: frameOrAction,
-      });
-    }
-  };
 
   // Build Fastify Server
   const server = fastify({
     logger: opts.logger !== false,
+    bodyLimit: 35 * 1024 * 1024,
   });
 
   await server.register(fastifyWebsocket);
+  await server.register(fastifyMultipart, {
+    limits: {
+      fileSize: 25 * 1024 * 1024,
+    },
+  });
 
   const webDistPath = opts.webDistDir
     ? path.resolve(opts.webDistDir)
@@ -181,6 +244,8 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     dispatcher,
     token,
     journal,
+    sessionStore,
+    attachmentStore,
     getProjection,
     updateProjection,
   });
@@ -203,6 +268,8 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     token,
     webDistPath,
     config,
+    sessionStore,
+    attachmentStore,
     availableHarnesses,
   });
 
@@ -468,6 +535,8 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     port: actualPort,
     url,
     journal,
+    sessionStore,
+    attachmentStore,
     getProjection,
     updateProjection,
     shutdown,

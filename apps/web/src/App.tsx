@@ -5,6 +5,8 @@ import { TaskGraph } from "./components/TaskGraph.js";
 import { ApprovalInbox } from "./components/ApprovalInbox.js";
 import { PacketLayer } from "./components/PacketLayer.js";
 import { SettingsDrawer } from "./components/SettingsDrawer.js";
+import { NewSessionModal } from "./components/NewSessionModal.js";
+import type { SessionMeta } from "@orbit/protocol";
 import {
   initialStoreState,
   reduceAction,
@@ -24,7 +26,7 @@ export const App: React.FC = () => {
   const typingParam = queryParams.get("typing");
 
   // S1-4 & S1-5: Live is the single primary mode; Demo is only enabled if ?demo=1
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(isDemoParam);
+  const [isDemoMode] = useState<boolean>(isDemoParam);
   const [activeScene, setActiveScene] = useState<SceneName>("single-hop");
   const [isPlaying, setIsPlaying] = useState(true);
 
@@ -33,7 +35,13 @@ export const App: React.FC = () => {
 
   const [authExpired, setAuthExpired] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isNewSessionModalOpen, setIsNewSessionModalOpen] = useState(false);
   const [currentToken, setCurrentToken] = useState<string>(urlToken || "");
+
+  // S2: Sessions and workspace state
+  const [sessions, setSessions] = useState<SessionMeta[]>([]);
+  const [currentSessionId, setCurrentSessionId] = useState<string>("");
+  const [currentWorkspace, setCurrentWorkspace] = useState<string>("");
 
   const [state, dispatch] = useReducer(reduceAction, initialStoreState);
   const transportRef = useRef<Transport | null>(null);
@@ -57,9 +65,21 @@ export const App: React.FC = () => {
     };
   }, [state.isSubmitting, state.activeRunStartedAt]);
 
-  // S1-5: Bootstrap token if not present in URL
+  const fetchSessions = async () => {
+    try {
+      const res = await fetch("/api/sessions");
+      if (res.ok) {
+        const data = await res.json();
+        if (data.sessions && Array.isArray(data.sessions)) {
+          setSessions(data.sessions);
+        }
+      }
+    } catch {}
+  };
+
+  // S1-5 & S2: Bootstrap token and sessions on load
   useEffect(() => {
-    if (!urlToken && !isDemoMode) {
+    if (!isDemoMode) {
       const origin =
         typeof window !== "undefined" && window.location.origin
           ? window.location.origin
@@ -74,11 +94,19 @@ export const App: React.FC = () => {
           if (data.token) {
             setCurrentToken(data.token);
           }
+          if (data.sessions && Array.isArray(data.sessions)) {
+            setSessions(data.sessions);
+          }
+          if (data.activeSession) {
+            setCurrentSessionId(data.activeSession.id);
+            setCurrentWorkspace(data.activeSession.workspace);
+          }
         })
         .catch(() => {});
     }
-  }, [urlToken, isDemoMode]);
+  }, [isDemoMode]);
 
+  // Connect WebSocket when token or currentSessionId changes
   useEffect(() => {
     let transport: Transport;
 
@@ -87,7 +115,8 @@ export const App: React.FC = () => {
       const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
       const wsHost = loc.host || "127.0.0.1:53292";
       const token = currentToken || urlToken || "auto";
-      const wsUrl = `${wsProtocol}//${wsHost}/ws?t=${token}`;
+      const sessParam = currentSessionId ? `&session=${encodeURIComponent(currentSessionId)}` : "";
+      const wsUrl = `${wsProtocol}//${wsHost}/ws?t=${token}${sessParam}`;
       const wsTransport = new WsTransport(wsUrl);
       wsTransport.onAuthFailed = () => {
         setAuthExpired(true);
@@ -102,6 +131,10 @@ export const App: React.FC = () => {
     // P0-1: Clean immutable frame dispatch into reduceAction
     const unsub = transport.onFrame((frame: ServerFrame) => {
       dispatch({ kind: "frame", frame });
+      // When snapshot arrives, sync current workspace
+      if (frame.type === "snapshot" && frame.payload.workspace) {
+        setCurrentWorkspace(frame.payload.workspace);
+      }
     });
 
     transport.connect();
@@ -110,7 +143,64 @@ export const App: React.FC = () => {
       unsub();
       transport.disconnect();
     };
-  }, [isDemoMode, activeScene, currentToken]);
+  }, [isDemoMode, activeScene, currentToken, currentSessionId]);
+
+  const handleSelectSession = (sessionId: string) => {
+    if (sessionId === currentSessionId) return;
+    setCurrentSessionId(sessionId);
+    const found = sessions.find((s) => s.id === sessionId);
+    if (found) {
+      setCurrentWorkspace(found.workspace);
+    }
+  };
+
+  const handleSessionCreated = (newSession: SessionMeta) => {
+    setSessions((prev) => [newSession, ...prev.filter((s) => s.id !== newSession.id)]);
+    setCurrentSessionId(newSession.id);
+    setCurrentWorkspace(newSession.workspace);
+  };
+
+  const handleRenameSession = async (sessionId: string, newTitle: string) => {
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: newTitle }),
+      });
+      if (res.ok) {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === sessionId ? { ...s, title: newTitle } : s))
+        );
+      }
+    } catch {}
+  };
+
+  const handleArchiveSession = async (sessionId: string) => {
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        const remaining = sessions.filter((s) => s.id !== sessionId);
+        setSessions(remaining);
+        if (currentSessionId === sessionId && remaining.length > 0) {
+          handleSelectSession(remaining[0]!.id);
+        }
+      }
+    } catch {}
+  };
+
+  const handleResetSeatMemory = async (seatId: string) => {
+    const token = currentToken || urlToken || "auto";
+    const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}/reset?t=${token}`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "重置失败");
+    }
+    alert(`已成功重置 ${seatId.split("/").pop()} 的记忆与上下文`);
+  };
 
   const handleSceneChange = (scene: SceneName) => {
     setActiveScene(scene);
@@ -221,11 +311,12 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSendMessage = (text: string) => {
+  const handleSendMessage = (text: string, attachments?: string[]) => {
     // P0-2: Immediate local user bubble echo (< 50ms) with S7 clientMsgId
     const clientMsgId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const userMsg: ChatMessage = {
       id: `usr_local_${Date.now()}`,
+      sessionId: currentSessionId,
       clientMsgId,
       sender: "You",
       channel: "user",
@@ -237,16 +328,24 @@ export const App: React.FC = () => {
     transportRef.current?.send({
       v: 1,
       type: "send",
-      payload: { text, clientMsgId },
+      payload: {
+        text,
+        clientMsgId,
+        sessionId: currentSessionId,
+        attachments,
+      },
     });
+
+    // Refresh session list to reflect new message count
+    setTimeout(fetchSessions, 1000);
   };
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#fafafa] text-[#17191c]">
-      {/* Top Console Bar (S1-4: Cleaned to Brand, Seq, and Settings Gear) */}
+      {/* Top Console Bar (S1-4: Cleaned to Brand, Workspace, Seq, and Settings Gear) */}
       <header className="h-14 border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex items-center justify-between shrink-0 select-none z-30">
-        {/* Brand */}
-        <div className="flex items-center gap-5">
+        {/* Brand & Workspace */}
+        <div className="flex items-center gap-4">
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
             <span className="font-bold tracking-wider text-xs font-mono text-[#17191c]">
@@ -255,6 +354,19 @@ export const App: React.FC = () => {
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#f2f3f4] text-[#6b7280] border border-[#d8dbdf]">
               v0.1-proto
             </span>
+          </div>
+
+          <div className="h-4 w-[1px] bg-[#d8dbdf]" />
+
+          {/* S2-13: Current Workspace Display */}
+          <div
+            onClick={() => setIsNewSessionModalOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#f2f3f4] hover:bg-[#eceef0] border border-[#d8dbdf] text-xs font-mono text-[#43484f] hover:text-[#17191c] cursor-pointer transition-colors max-w-[240px] truncate"
+            title={`当前工作区: ${currentWorkspace || "未配置"}\n点击新建会话或更换工作区`}
+          >
+            <span className="text-[11px]">📁</span>
+            <span className="truncate">{currentWorkspace ? currentWorkspace.split("/").pop() || currentWorkspace : "workspace"}</span>
+            <span className="text-[9px] text-[#6b7280]">▾</span>
           </div>
 
           {/* S1-6: Hidden Demo Controls (only visible when ?demo=1) */}
@@ -350,6 +462,12 @@ export const App: React.FC = () => {
       <main className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
         <HarnessRail
           seats={state.seats}
+          sessions={sessions}
+          currentSessionId={currentSessionId}
+          onSelectSession={handleSelectSession}
+          onNewSessionClick={() => setIsNewSessionModalOpen(true)}
+          onRenameSession={handleRenameSession}
+          onArchiveSession={handleArchiveSession}
           availableHarnesses={availableHarnesses}
           onAddSeat={handleAddSeat}
           onSetRole={handleSetRole}
@@ -361,6 +479,7 @@ export const App: React.FC = () => {
           smoothTyping={smoothTyping}
           isSubmitting={state.isSubmitting}
           thinkingSeconds={thinkingSeconds}
+          currentSessionId={currentSessionId}
           onSendMessage={handleSendMessage}
         />
         <TaskGraph tasks={state.tasks} />
@@ -378,10 +497,21 @@ export const App: React.FC = () => {
           }
         />
 
-        {/* S1-4: Settings Drawer */}
+        {/* S1-4 & S2-12: Settings Drawer with Reset Memory */}
         <SettingsDrawer
           isOpen={isSettingsOpen}
           onClose={() => setIsSettingsOpen(false)}
+          seats={state.seats}
+          onResetSeatMemory={handleResetSeatMemory}
+          token={currentToken || urlToken || undefined}
+        />
+
+        {/* S2-13: New Session & Workspace Modal */}
+        <NewSessionModal
+          isOpen={isNewSessionModalOpen}
+          onClose={() => setIsNewSessionModalOpen(false)}
+          currentWorkspace={currentWorkspace}
+          onCreated={handleSessionCreated}
           token={currentToken || urlToken || undefined}
         />
       </main>

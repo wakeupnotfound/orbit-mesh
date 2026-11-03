@@ -12,6 +12,7 @@ export interface JournalRecord {
   seq: number;
   ts: string;
   bootId: string;
+  sessionId: string;
   frame: JournalFrame;
 }
 
@@ -110,6 +111,11 @@ export class JournalStore {
           break;
         }
 
+        // S2-1: Migration fallback for legacy journals missing sessionId
+        if (!parsed.sessionId) {
+          parsed.sessionId = "sess_legacy";
+        }
+
         lastSeq = parsed.seq;
         records.push(parsed);
       } catch (err: any) {
@@ -133,7 +139,7 @@ export class JournalStore {
    * B2: Append frame to journal.
    * Rejects snapshot / hello / history frames (only journals facts).
    */
-  appendFrame(seq: number, frame: ServerFrame): void {
+  appendFrame(seq: number, frame: ServerFrame, sessionId?: string): void {
     if (this.isReplaying) {
       return; // S4: Never write back during replay
     }
@@ -156,10 +162,12 @@ export class JournalStore {
       frameToRecord = this.sanitizeFrameForMetadata(frame);
     }
 
+    const resolvedSession = sessionId || (frame as any).sessionId || "sess_legacy";
     const record: JournalRecord = {
       seq,
       ts: new Date().toISOString(),
       bootId: this.bootId,
+      sessionId: resolvedSession,
       frame: frameToRecord,
     };
 

@@ -19,6 +19,8 @@ export interface PacketAnimation {
 }
 
 export interface StoreState {
+  sessionId?: string;
+  workspace?: string;
   seats: Record<string, SeatView>;
   tasks: Record<string, TaskView>;
   messages: ChatMessage[]; // Lead's main chat stream
@@ -38,6 +40,8 @@ export interface StoreState {
 }
 
 export const initialStoreState: StoreState = {
+  sessionId: "sess_legacy",
+  workspace: "",
   seats: {},
   tasks: {},
   messages: [],

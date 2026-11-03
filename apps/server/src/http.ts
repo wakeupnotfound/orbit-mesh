@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import path from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import fs, { existsSync, readFileSync } from "node:fs";
 import type {
   Dispatcher,
   EventBus,
@@ -10,6 +10,8 @@ import type {
   TaskRouter,
 } from "@orbit/orchestrator";
 import type { OrbitConfig } from "./config.js";
+import type { SessionStore } from "./session-store.js";
+import type { AttachmentStore } from "./attachment-store.js";
 import { toSeatView } from "./views.js";
 import { HarnessVersionService } from "./version.js";
 
@@ -21,6 +23,8 @@ export interface HttpContext {
   token: string;
   webDistPath: string;
   config: OrbitConfig;
+  sessionStore: SessionStore;
+  attachmentStore: AttachmentStore;
   availableHarnesses?: Set<string>;
 }
 
@@ -29,6 +33,7 @@ export function setupHttpRoutes(
   ctx: HttpContext
 ): void {
   const versionService = new HarnessVersionService();
+
   // Authentication check helper
   const verifyToken = (req: FastifyRequest, reply: FastifyReply): boolean => {
     const query = req.query as { t?: string };
@@ -72,6 +77,8 @@ export function setupHttpRoutes(
       wsPath: `/ws?t=${ctx.token}`,
       seats: ctx.registry.list().map(toSeatView),
       harnesses: Array.from(ctx.availableHarnesses || []),
+      sessions: ctx.sessionStore.list(false),
+      activeSession: ctx.sessionStore.getActive(),
     };
   });
 
@@ -106,7 +113,7 @@ export function setupHttpRoutes(
   server.post("/api/send", async (req, reply) => {
     if (!verifyToken(req, reply)) return;
 
-    const body = req.body as { text?: string };
+    const body = req.body as { text?: string; sessionId?: string; attachments?: string[] };
     if (!body?.text || typeof body.text !== "string") {
       reply.status(400).send({ error: "Missing text in body" });
       return;
@@ -118,6 +125,10 @@ export function setupHttpRoutes(
       return;
     }
 
+    const sessionId = body.sessionId || ctx.sessionStore.getActive().id;
+    const attIds = body.attachments || [];
+    const attachments = attIds.map((id) => ctx.attachmentStore.getAttachment(id)?.meta).filter(Boolean);
+
     try {
       const envelope = ctx.router.createTask({
         from: "agent://user/console",
@@ -125,6 +136,8 @@ export function setupHttpRoutes(
         intent: "ask",
         goal: body.text,
         parentTaskId: null,
+        sessionId,
+        attachments: attachments.length > 0 ? (attachments as any) : undefined,
       });
 
       const record: TaskRecord = {
@@ -161,6 +174,179 @@ export function setupHttpRoutes(
     return {
       harnesses: views,
     };
+  });
+
+  // S2-2: Sessions API
+  // GET /api/sessions (unauthenticated or authenticated)
+  server.get("/api/sessions", async () => {
+    return {
+      sessions: ctx.sessionStore.list(false),
+    };
+  });
+
+  // POST /api/sessions (S2-2, S2-11, S2-13, S2-14)
+  server.post("/api/sessions", async (req, reply) => {
+    const body = req.body as {
+      title?: string;
+      workspace?: string;
+      inheritMemory?: boolean;
+      inheritedSessionId?: string;
+    };
+
+    const targetWorkspace = body?.workspace ? path.resolve(body.workspace) : process.cwd();
+
+    // S2-14: Conflict rule: If any task is running, forbid changing workspace or resetting
+    const runningTasks = ctx.dispatcher.listTasks().filter((t) => t.state === "running");
+    if (runningTasks.length > 0) {
+      reply.status(409).send({
+        error: "当前有正在执行的任务，完成后才能切换工作区或新建会话",
+      });
+      return;
+    }
+
+    const newSession = ctx.sessionStore.create({
+      title: body?.title,
+      workspace: targetWorkspace,
+      inheritedSessionId: body?.inheritMemory
+        ? body.inheritedSessionId || ctx.sessionStore.getActive().id
+        : undefined,
+    });
+
+    // S2-11: 1:1 mapping (Strategy A) resets harness sessions unless inheritMemory is true
+    if (!body?.inheritMemory) {
+      await ctx.registry.resetAllSeats({ cwd: targetWorkspace });
+    } else if (body?.workspace) {
+      await ctx.registry.resetAllSeats({ cwd: targetWorkspace });
+    }
+
+    reply.status(201).send(newSession);
+  });
+
+  // PATCH /api/sessions/:id
+  server.patch("/api/sessions/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = req.body as { title?: string; archived?: boolean };
+    const updated = ctx.sessionStore.update(id, body);
+    if (!updated) {
+      reply.status(404).send({ error: "Session not found" });
+      return;
+    }
+    reply.status(200).send(updated);
+  });
+
+  // DELETE /api/sessions/:id (soft archive)
+  server.delete("/api/sessions/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ok = ctx.sessionStore.archive(id);
+    if (!ok) {
+      reply.status(404).send({ error: "Session not found" });
+      return;
+    }
+    reply.status(200).send({ ok: true, archived: true });
+  });
+
+  // S2-13: POST /api/workspaces/validate
+  server.post("/api/workspaces/validate", async (req, reply) => {
+    const body = req.body as { path?: string };
+    if (!body?.path || typeof body.path !== "string") {
+      reply.status(400).send({ ok: false, error: "Path is required" });
+      return;
+    }
+    const resolved = path.resolve(body.path);
+    if (!existsSync(resolved)) {
+      reply.status(200).send({ ok: false, path: resolved, isGitRepo: false, error: "路径不存在" });
+      return;
+    }
+    try {
+      const st = fs.statSync(resolved);
+      if (!st.isDirectory()) {
+        reply.status(200).send({ ok: false, path: resolved, isGitRepo: false, error: "路径不是一个目录" });
+        return;
+      }
+      let isGitRepo = false;
+      let curr = resolved;
+      while (curr && curr !== path.dirname(curr)) {
+        if (existsSync(path.join(curr, ".git"))) {
+          isGitRepo = true;
+          break;
+        }
+        curr = path.dirname(curr);
+      }
+      reply.status(200).send({ ok: true, path: resolved, isGitRepo });
+    } catch (err: any) {
+      reply.status(200).send({ ok: false, path: resolved, isGitRepo: false, error: err.message });
+    }
+  });
+
+  // S2-10: POST /api/seats/:id/reset
+  server.post("/api/seats/:id/reset", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const { id } = req.params as { id: string };
+    const decodedId = decodeURIComponent(id);
+    const running = ctx.dispatcher.listTasks().filter((t) => t.state === "running" && t.envelope.to === decodedId);
+    if (running.length > 0) {
+      reply.status(409).send({ error: "该座位正在执行任务，无法重置记忆" });
+      return;
+    }
+    await ctx.registry.resetSeat(decodedId);
+    reply.status(200).send({ ok: true });
+  });
+
+  // S2-6: Attachments API
+  server.post("/api/attachments", async (req, reply) => {
+    const query = req.query as { session?: string };
+    const sessionId = query?.session || ctx.sessionStore.getActive().id;
+
+    if (typeof (req as any).isMultipart === "function" && (req as any).isMultipart()) {
+      const file = await (req as any).file();
+      if (!file) {
+        reply.status(400).send({ error: "No file uploaded" });
+        return;
+      }
+      const buffer = await file.toBuffer();
+      try {
+        const attachment = await ctx.attachmentStore.saveAttachment(
+          sessionId,
+          file.filename,
+          buffer,
+          file.mimetype
+        );
+        reply.status(201).send(attachment);
+      } catch (err: any) {
+        reply.status(400).send({ error: err.message });
+      }
+    } else {
+      const body = req.body as { filename?: string; mime?: string; base64?: string };
+      if (!body?.filename || !body?.base64) {
+        reply.status(400).send({ error: "Missing filename or base64 data" });
+        return;
+      }
+      const buffer = Buffer.from(body.base64, "base64");
+      try {
+        const attachment = await ctx.attachmentStore.saveAttachment(
+          sessionId,
+          body.filename,
+          buffer,
+          body.mime || "application/octet-stream"
+        );
+        reply.status(201).send(attachment);
+      } catch (err: any) {
+        reply.status(400).send({ error: err.message });
+      }
+    }
+  });
+
+  server.get("/api/attachments/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const item = ctx.attachmentStore.getAttachment(id);
+    if (!item) {
+      reply.status(404).send({ error: "Attachment not found" });
+      return;
+    }
+    const stream = fs.createReadStream(item.filePath);
+    reply.header("Content-Type", item.meta.mime);
+    reply.header("Content-Disposition", `inline; filename="${encodeURIComponent(item.meta.name)}"`);
+    return reply.send(stream);
   });
 
   // 5. POST /api/seats (authenticated)
@@ -307,16 +493,12 @@ export function setupHttpRoutes(
   // Fallback for single-page app
   const indexPath = path.join(ctx.webDistPath, "index.html");
   if (existsSync(indexPath)) {
-    server.setNotFoundHandler((req, reply) => {
-      if (
-        req.url.startsWith("/api") ||
-        req.url.startsWith("/mcp") ||
-        req.url.startsWith("/ws")
-      ) {
-        reply.status(404).send({ error: "Not found" });
+    server.setNotFoundHandler(async (req, reply) => {
+      if (req.raw.url && req.raw.url.startsWith("/api/")) {
+        reply.status(404).send({ error: "API endpoint not found" });
         return;
       }
-      reply.type("text/html").send(readFileSync(indexPath, "utf8"));
+      return reply.type("text/html").send(readFileSync(indexPath, "utf8"));
     });
   }
 }

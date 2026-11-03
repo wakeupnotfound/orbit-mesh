@@ -117,4 +117,38 @@ export class SeatRegistry {
         break;
     }
   }
+
+  /**
+   * S2-10: Reset a seat's harness session and optionally update working directory
+   */
+  async resetSeat(seatId: string, opts?: { cwd?: string }): Promise<void> {
+    const seat = this.seats.get(seatId);
+    if (!seat) {
+      throw new UnknownSeatError(`Seat ${seatId} is not registered`, seatId);
+    }
+    const adapter = this.adapters.get(seat.adapterId);
+    if (adapter?.resetHarnessSession) {
+      await adapter.resetHarnessSession(seat.handle, opts);
+    }
+    if (opts?.cwd) {
+      seat.cwd = opts.cwd;
+    }
+    this.onSeatChange?.(seat);
+  }
+
+  /**
+   * S2-10: Reset all registered seats' harness sessions and optionally update working directory
+   */
+  async resetAllSeats(opts?: { cwd?: string }): Promise<void> {
+    for (const seat of this.seats.values()) {
+      const adapter = this.adapters.get(seat.adapterId);
+      if (adapter?.resetHarnessSession) {
+        await adapter.resetHarnessSession(seat.handle, opts);
+      }
+      if (opts?.cwd) {
+        seat.cwd = opts.cwd;
+      }
+      this.onSeatChange?.(seat);
+    }
+  }
 }

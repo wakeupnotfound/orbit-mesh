@@ -250,6 +250,29 @@ export class FakeAdapter implements AgentAdapter {
     };
   }
 
+  async resetHarnessSession(seatHandle: SeatHandle, opts?: { cwd?: string }): Promise<void> {
+    const seat = this.seats.get(seatHandle.spec.seatId);
+    if (!seat || seat.isDisposed) {
+      throw new SeatDisposedError(`Seat ${seatHandle.spec.seatId} is disposed`);
+    }
+
+    if (seat.status === "working" || seat.activeRun !== null) {
+      throw new SeatBusyError(`Seat ${seatHandle.spec.seatId} is busy with another run`);
+    }
+
+    if (opts?.cwd) {
+      seat.spec.cwd = opts.cwd;
+      (seatHandle.spec as any).cwd = opts.cwd;
+    }
+
+    seat.status = "idle";
+    this.eventSink?.({
+      type: "seat.ready",
+      seatId: seat.spec.seatId,
+      sessionRef: `fake-session-${Date.now()}`,
+    });
+  }
+
   async dispose(seatHandle: SeatHandle): Promise<void> {
     const seat = this.seats.get(seatHandle.spec.seatId);
     if (!seat || seat.isDisposed) {

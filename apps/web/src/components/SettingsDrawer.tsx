@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import type { SeatView } from "../transport/types.js";
 
 export interface HarnessView {
   id: string;
@@ -16,14 +17,19 @@ export interface HarnessView {
 interface SettingsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  seats?: Record<string, SeatView>;
+  onResetSeatMemory?: (seatId: string) => Promise<void>;
   token?: string;
 }
 
 export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   isOpen,
   onClose,
+  seats = {},
+  onResetSeatMemory,
   token,
 }) => {
+  const [resettingSeatId, setResettingSeatId] = useState<string | null>(null);
   const [harnesses, setHarnesses] = useState<HarnessView[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -127,7 +133,54 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* S2-12: Agent Memory Reset Section */}
+          <div className="space-y-2 pb-3 border-b border-[#d8dbdf]">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold font-mono text-[#17191c] uppercase tracking-wide">
+                Agent 记忆与上下文管理
+              </span>
+              <span className="text-[10px] font-mono text-[#6b7280]">
+                独立会话重置
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {Object.values(seats).length === 0 ? (
+                <div className="text-[11px] font-mono text-[#6b7280]">暂无活动席位</div>
+              ) : (
+                Object.values(seats).map((seat) => (
+                  <div
+                    key={seat.seatId}
+                    className="flex items-center justify-between p-2 rounded-[4px] bg-[#fafafa] border border-[#d8dbdf] text-xs font-mono"
+                  >
+                    <div className="truncate max-w-[200px]">
+                      <span className="font-medium text-[#17191c]">{seat.label || seat.seatId.split("/").pop()}</span>
+                      <span className="text-[10px] text-[#6b7280] ml-1.5">({seat.harness})</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={resettingSeatId === seat.seatId || seat.status === "working"}
+                      onClick={async () => {
+                        if (!onResetSeatMemory) return;
+                        setResettingSeatId(seat.seatId);
+                        try {
+                          await onResetSeatMemory(seat.seatId);
+                        } catch (err: any) {
+                          alert(err.message || "重置失败");
+                        } finally {
+                          setResettingSeatId(null);
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded bg-white hover:bg-[#eceef0] border border-[#d8dbdf] text-[10.5px] text-[#43484f] hover:text-[#b91c1c] transition-colors cursor-pointer disabled:opacity-50"
+                      title="重置底层 ACP / DSH 会话，清空模型上下文记忆"
+                    >
+                      {resettingSeatId === seat.seatId ? "重置中…" : "重置记忆"}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
           {errorMsg && (
             <div className="p-3 rounded-[4px] bg-[#fef2f2] border border-[#fecaca] text-[#b91c1c] text-xs font-mono">
               {errorMsg}

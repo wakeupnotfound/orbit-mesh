@@ -160,6 +160,8 @@ export function reduceAction(state: StoreState, action: UiAction): StoreState {
 export function applySnapshot(
   state: StoreState,
   snapshot: {
+    sessionId?: string;
+    workspace?: string;
     seats: SeatView[];
     tasks: TaskView[];
     lastSeq?: number;
@@ -192,6 +194,8 @@ export function applySnapshot(
 
   return {
     ...state,
+    sessionId: snapshot.sessionId ?? state.sessionId,
+    workspace: snapshot.workspace ?? state.workspace,
     seats: seatsMap,
     tasks: tasksMap,
     messages: mergedMessages,
@@ -580,6 +584,14 @@ export function reduceEvent(
             },
           };
         }
+      }
+
+      if (seatId && nextSeats[seatId] && event.usage) {
+        nextSeats[seatId] = {
+          ...nextSeats[seatId]!,
+          contextUsed: event.usage.contextUsed ?? nextSeats[seatId]!.contextUsed,
+          contextSize: event.usage.contextSize ?? nextSeats[seatId]!.contextSize,
+        };
       }
 
       if (nextActiveApproval && nextActiveApproval.runId === event.runId) {

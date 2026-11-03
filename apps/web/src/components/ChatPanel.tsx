@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import type { Attachment } from "@orbit/protocol";
 import type { ChatMessage } from "../state/reduce.js";
 import { useTypewriter } from "./useTypewriter.js";
 
@@ -8,7 +9,8 @@ interface ChatPanelProps {
   smoothTyping?: boolean;
   isSubmitting?: boolean;
   thinkingSeconds?: number;
-  onSendMessage?: (text: string) => void;
+  currentSessionId?: string;
+  onSendMessage?: (text: string, attachments?: string[]) => void;
 }
 
 export const ChatPanel: React.FC<ChatPanelProps> = ({
@@ -17,9 +19,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   smoothTyping = true,
   isSubmitting,
   thinkingSeconds,
+  currentSessionId,
   onSendMessage,
 }) => {
   const [inputText, setInputText] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<Attachment[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const userScrolledUpRef = useRef(false);
 
@@ -36,16 +44,92 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     }
   }, [messages, isSubmitting, thinkingSeconds]);
 
+  const handleFileUpload = async (files: FileList | File[]) => {
+    if (!files || files.length === 0) return;
+    setIsUploading(true);
+
+    for (const file of Array.from(files)) {
+      // 20MB single file check
+      if (file.size > 20 * 1024 * 1024) {
+        alert(`文件 "${file.name}" 超过 20MB 上限`);
+        continue;
+      }
+      // Max 4 images check
+      const currentImages = pendingAttachments.filter((a) => a.kind === "image").length;
+      if (file.type.startsWith("image/") && currentImages >= 4) {
+        alert("单条消息最多附加 4 张图片");
+        continue;
+      }
+
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        const sessQuery = currentSessionId ? `?session=${encodeURIComponent(currentSessionId)}` : "";
+        const res = await fetch(`/api/attachments${sessQuery}`, {
+          method: "POST",
+          body: formData,
+        });
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.error || "上传附件失败");
+        }
+
+        const att: Attachment = await res.json();
+        setPendingAttachments((prev) => [...prev, att]);
+      } catch (err: any) {
+        alert(`上传失败: ${err.message}`);
+      }
+    }
+    setIsUploading(false);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item && item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length > 0) {
+      handleFileUpload(files);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (e.dataTransfer?.files) {
+      handleFileUpload(e.dataTransfer.files);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || isSubmitting) return;
-    onSendMessage?.(inputText);
+    if ((!inputText.trim() && pendingAttachments.length === 0) || isSubmitting) return;
+    onSendMessage?.(inputText, pendingAttachments.map((a) => a.id));
     setInputText("");
+    setPendingAttachments([]);
     userScrolledUpRef.current = false;
   };
 
   return (
-    <section className="flex-1 flex flex-col h-full bg-[#fcfcfd] swarm-stage-bg relative overflow-hidden select-text">
+    <section
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragOver(true);
+      }}
+      onDragLeave={() => setIsDragOver(false)}
+      onDrop={handleDrop}
+      className={`flex-1 flex flex-col h-full bg-[#fcfcfd] swarm-stage-bg relative overflow-hidden select-text ${
+        isDragOver ? "ring-2 ring-inset ring-[#0e7569]" : ""
+      }`}
+    >
       {/* Header */}
       <div className="h-12 border-b border-[#d8dbdf] bg-white/90 backdrop-blur px-6 flex items-center justify-between shrink-0 select-none z-10">
         <div className="flex items-center gap-2.5">
@@ -85,7 +169,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           ))
         )}
 
-        {/* P0-3: Active Thinking Indicator */}
+        {/* Active Thinking Indicator */}
         {isSubmitting && (
           <div className="flex items-center gap-3 p-3.5 rounded-[6px] border border-[#b9bec4] bg-white text-xs text-[#43484f] max-w-[72ch] shadow-sm">
             <div className="flex items-center gap-2">
@@ -103,25 +187,82 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
       {/* Input box */}
       <div className="p-4 border-t border-[#d8dbdf] bg-white shrink-0 z-10">
-        <form onSubmit={handleSubmit} className="flex gap-2">
+        {/* Pending attachment chips */}
+        {pendingAttachments.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-2.5">
+            {pendingAttachments.map((att) => (
+              <div
+                key={att.id}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#f6f7f8] border border-[#d8dbdf] text-xs font-mono text-[#17191c]"
+              >
+                <span>{att.kind === "image" ? "🖼️" : "📄"}</span>
+                <span className="truncate max-w-[160px]">{att.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                  className="text-[#b91c1c] hover:text-[#dc2626] ml-1 cursor-pointer font-bold"
+                  title="移除此附件"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="flex gap-2 items-center">
+          {/* File Picker Button 📎 */}
+          <input
+            type="file"
+            ref={fileInputRef}
+            multiple
+            onChange={(e) => e.target.files && handleFileUpload(e.target.files)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isSubmitting || isUploading}
+            className="p-2 rounded-[4px] bg-[#f2f3f4] hover:bg-[#e2e4e7] border border-[#d8dbdf] text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer text-sm disabled:opacity-50"
+            title="添加附件或图片 (支持粘贴和拖拽)"
+          >
+            📎
+          </button>
+
           <input
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
+            onPaste={handlePaste}
             disabled={isSubmitting}
-            placeholder={isSubmitting ? "Agent 正在执行任务中..." : "向主 Agent 提交指令或补充上下文..."}
-            className={'flex-1 bg-[#f2f3f4] border border-[#d8dbdf] rounded-[4px] px-4 py-2 text-xs text-[#17191c] placeholder-[#6b7280] focus:outline-none focus:border-[#17191c] focus:bg-white transition-colors ' + (isSubmitting ? "opacity-60 cursor-not-allowed" : "")}
+            placeholder={
+              isSubmitting
+                ? "Agent 正在执行任务中..."
+                : "向主 Agent 提交指令（支持拖入图片/文档或粘贴截图）..."
+            }
+            className={
+              'flex-1 bg-[#f2f3f4] border border-[#d8dbdf] rounded-[4px] px-4 py-2 text-xs text-[#17191c] placeholder-[#6b7280] focus:outline-none focus:border-[#17191c] focus:bg-white transition-colors ' +
+              (isSubmitting ? "opacity-60 cursor-not-allowed" : "")
+            }
           />
+
           <button
             type="submit"
-            disabled={isSubmitting || !inputText.trim()}
-            className={'px-4 py-2 text-[#f4f5f6] text-xs font-medium font-mono uppercase tracking-wider rounded-[3px] transition-colors flex items-center gap-1.5 shrink-0 ' + (isSubmitting || !inputText.trim() ? "bg-[#d8dbdf] text-[#71767d] cursor-not-allowed border border-[#d8dbdf]" : "bg-[#17191c] hover:bg-[#2a2e33] cursor-pointer")}
+            disabled={isSubmitting || (!inputText.trim() && pendingAttachments.length === 0)}
+            className={
+              'px-4 py-2 text-[#f4f5f6] text-xs font-medium font-mono uppercase tracking-wider rounded-[3px] transition-colors flex items-center gap-1.5 shrink-0 ' +
+              (isSubmitting || (!inputText.trim() && pendingAttachments.length === 0)
+                ? "bg-[#d8dbdf] text-[#71767d] cursor-not-allowed border border-[#d8dbdf]"
+                : "bg-[#17191c] hover:bg-[#2a2e33] cursor-pointer")
+            }
           >
             {isSubmitting ? (
               <>
                 <span className="w-3 h-3 rounded-full border-2 border-white/20 border-t-white animate-spin" />
                 思考中…
               </>
+            ) : isUploading ? (
+              "上传中…"
             ) : (
               "发送"
             )}
@@ -129,6 +270,63 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         </form>
       </div>
     </section>
+  );
+};
+
+const AttachmentRenderer: React.FC<{ attachments?: Attachment[]; isUser?: boolean }> = ({
+  attachments,
+  isUser,
+}) => {
+  if (!attachments || attachments.length === 0) return null;
+
+  const images = attachments.filter((a) => a.kind === "image");
+  const files = attachments.filter((a) => a.kind !== "image");
+
+  return (
+    <div className="space-y-2 mt-2">
+      {images.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {images.map((img) => (
+            <a
+              key={img.id}
+              href={img.url || "#"}
+              target="_blank"
+              rel="noreferrer"
+              className="block rounded-[4px] overflow-hidden border border-[#d8dbdf] bg-black/5 hover:opacity-90 transition-opacity"
+            >
+              <img
+                src={img.url || ""}
+                alt={img.name}
+                className="max-h-48 max-w-[240px] object-cover"
+              />
+            </a>
+          ))}
+        </div>
+      )}
+
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {files.map((file) => (
+            <a
+              key={file.id}
+              href={file.url || "#"}
+              download={file.name}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-mono transition-colors ${
+                isUser
+                  ? "bg-white/10 hover:bg-white/20 border-white/20 text-white"
+                  : "bg-[#f6f7f8] hover:bg-[#eceef0] border-[#d8dbdf] text-[#17191c]"
+              }`}
+            >
+              <span>📄</span>
+              <span className="truncate max-w-[160px]">{file.name}</span>
+              <span className={`text-[10px] ${isUser ? "text-white/60" : "text-[#6b7280]"}`}>
+                ({(file.size / 1024).toFixed(0)} KB)
+              </span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -148,7 +346,7 @@ const MessageBubble: React.FC<{
     enabled: isAssistant && (smoothTyping ?? true),
   });
 
-  // P0-2: User Bubble (Right-aligned in solid ink)
+  // User Bubble
   if (msg.sender === "You" || msg.channel === "user") {
     return (
       <div className="flex justify-end">
@@ -161,13 +359,14 @@ const MessageBubble: React.FC<{
               {msg.timestamp}
             </span>
           </div>
-          <div className="whitespace-pre-wrap text-[13px]">{msg.text}</div>
+          {msg.text ? <div className="whitespace-pre-wrap text-[13px]">{msg.text}</div> : null}
+          <AttachmentRenderer attachments={msg.attachments} isUser={true} />
         </div>
       </div>
     );
   }
 
-  // F2-3: Delegation placeholder card in main chat
+  // Delegation card
   if (msg.delegation) {
     const isDone = msg.delegation.status === "done";
     const isFailed = msg.delegation.status === "failed";
@@ -203,7 +402,6 @@ const MessageBubble: React.FC<{
           </p>
         )}
 
-        {/* F2-3: Expandable sub-thread preview */}
         <div className="mt-2 pt-2 border-t border-[#d8dbdf] flex items-center justify-between">
           <button
             onClick={() => setSubThreadOpen(!subThreadOpen)}
@@ -348,6 +546,7 @@ const MessageBubble: React.FC<{
               <span className="inline-block w-1.5 h-3.5 bg-[#0e7569] ml-1 align-middle animate-pulse" />
             )}
           </div>
+          <AttachmentRenderer attachments={msg.attachments} isUser={false} />
         </div>
       )}
 

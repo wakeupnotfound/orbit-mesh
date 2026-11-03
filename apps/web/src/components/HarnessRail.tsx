@@ -1,8 +1,15 @@
 import React, { useState } from "react";
 import type { SeatView } from "../transport/types.js";
+import type { SessionMeta } from "@orbit/protocol";
 
 interface HarnessRailProps {
   seats: Record<string, SeatView>;
+  sessions?: SessionMeta[];
+  currentSessionId?: string;
+  onSelectSession?: (sessionId: string) => void;
+  onNewSessionClick?: () => void;
+  onRenameSession?: (sessionId: string, newTitle: string) => Promise<void>;
+  onArchiveSession?: (sessionId: string) => Promise<void>;
   onAddSeat?: (seat: {
     seatId: string;
     harness: string;
@@ -53,14 +60,22 @@ const HARNESS_CONFIG: Record<
 
 export const HarnessRail: React.FC<HarnessRailProps> = ({
   seats,
+  sessions = [],
+  currentSessionId,
+  onSelectSession,
+  onNewSessionClick,
+  onRenameSession,
+  onArchiveSession,
   onAddSeat,
   onSetRole,
   onRemoveSeat,
-  availableHarnesses = ["claude-code", "dsh"],
+  availableHarnesses = ["claude-code", "codex", "dsh"],
 }) => {
   const seatList = Object.values(seats);
   const [showAddForm, setShowAddForm] = useState(false);
   const [activeMenuSeatId, setActiveMenuSeatId] = useState<string | null>(null);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
 
   // Form states
   const [newHarness, setNewHarness] = useState(availableHarnesses[0] || "dsh");
@@ -109,28 +124,140 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
     }
   };
 
+  const handleStartRename = (sess: SessionMeta) => {
+    setEditingSessionId(sess.id);
+    setEditingTitle(sess.title);
+  };
+
+  const handleFinishRename = async (sessionId: string) => {
+    if (editingTitle.trim() && onRenameSession) {
+      await onRenameSession(sessionId, editingTitle.trim()).catch(() => {});
+    }
+    setEditingSessionId(null);
+  };
+
   return (
-    <aside className="w-full md:w-[280px] shrink-0 border-r border-[#d8dbdf] bg-[#f2f3f4] flex flex-col h-full overflow-y-auto select-none">
-      {/* Header */}
-      <div className="p-4 border-b border-[#d8dbdf] flex items-center justify-between shrink-0 bg-[#f2f3f4]">
-        <div className="flex items-center gap-2.5">
-          <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
+    <aside className="w-full md:w-[280px] shrink-0 border-r border-[#d8dbdf] bg-[#f2f3f4] flex flex-col h-full overflow-hidden select-none">
+      {/* S2-5: 01 SESSIONS Section */}
+      <div className="border-b border-[#d8dbdf] bg-[#f2f3f4] flex flex-col max-h-[38%] shrink-0">
+        <div className="p-3 border-b border-[#d8dbdf] flex items-center justify-between shrink-0 bg-[#f2f3f4]">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 bg-[#17191c] inline-block" />
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[#17191c] font-mono">
+              01 会话
+            </h2>
+          </div>
+          <button
+            onClick={onNewSessionClick}
+            className="text-[11px] font-mono px-2 py-0.5 rounded-[3px] bg-white hover:bg-[#eceef0] text-[#17191c] border border-[#17191c] uppercase transition-colors cursor-pointer"
+            title="新建会话并选择工作区"
+          >
+            + 新建
+          </button>
+        </div>
+
+        <div className="p-2.5 space-y-1.5 overflow-y-auto flex-1">
+          {sessions.length === 0 ? (
+            <div className="text-[11px] font-mono text-[#6b7280] text-center py-2">
+              暂无历史会话
+            </div>
+          ) : (
+            sessions.map((sess) => {
+              const isActive = sess.id === currentSessionId;
+              const isEditing = editingSessionId === sess.id;
+
+              return (
+                <div
+                  key={sess.id}
+                  onClick={() => !isEditing && onSelectSession?.(sess.id)}
+                  onDoubleClick={() => handleStartRename(sess)}
+                  className={`p-2.5 rounded-[5px] border cursor-pointer transition-all relative group ${
+                    isActive
+                      ? "bg-white border-[#17191c] shadow-2xs font-medium"
+                      : "bg-[#f6f7f8] border-[#d8dbdf] hover:border-[#b9bec4] text-[#43484f] hover:bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5 mb-1">
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editingTitle}
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        onBlur={() => handleFinishRename(sess.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleFinishRename(sess.id);
+                          if (e.key === "Escape") setEditingSessionId(null);
+                        }}
+                        className="flex-1 bg-white border border-[#17191c] rounded px-1.5 py-0.5 text-xs font-medium text-[#17191c] outline-none"
+                      />
+                    ) : (
+                      <span
+                        className={`text-xs truncate flex-1 ${
+                          isActive ? "font-semibold text-[#17191c]" : "text-[#17191c]"
+                        }`}
+                        title={sess.title}
+                      >
+                        {sess.title}
+                      </span>
+                    )}
+
+                    <div className="flex items-center gap-1">
+                      {sess.runningTasks && sess.runningTasks > 0 ? (
+                        <span
+                          className="w-2 h-2 rounded-full bg-[#b45309] animate-pulse"
+                          title="有任务运行中"
+                        />
+                      ) : null}
+
+                      {onArchiveSession && sess.id !== "sess_legacy" && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onArchiveSession(sess.id);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-[#6b7280] hover:text-[#b91c1c] text-[10px] transition-opacity cursor-pointer"
+                          title="归档此会话"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[9.5px] font-mono text-[#6b7280]">
+                    <span className="truncate max-w-[130px]" title={sess.workspace}>
+                      📁 {sess.workspace.split("/").pop() || sess.workspace}
+                    </span>
+                    <span>{sess.messageCount || 0} 消息</span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* 02 SEATS Header */}
+      <div className="p-3 border-b border-[#d8dbdf] flex items-center justify-between shrink-0 bg-[#f2f3f4]">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 bg-[#17191c] inline-block" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[#17191c] font-mono">
-            SEATS
+            02 席位 (SEATS)
           </h2>
         </div>
         <button
           onClick={handleOpenAddForm}
-          className="text-[11px] font-mono px-2.5 py-1 rounded-[3px] bg-white hover:bg-[#eceef0] text-[#17191c] border border-[#17191c] uppercase transition-colors cursor-pointer"
+          className="text-[11px] font-mono px-2 py-0.5 rounded-[3px] bg-white hover:bg-[#eceef0] text-[#17191c] border border-[#17191c] uppercase transition-colors cursor-pointer"
         >
-          {showAddForm ? "取消" : "+ 添加 Agent"}
+          {showAddForm ? "取消" : "+ 添加"}
         </button>
       </div>
 
-      {/* Inline Add Seat Form (P1-1) */}
+      {/* Inline Add Seat Form */}
       {showAddForm && (
-        <form onSubmit={handleAddSubmit} className="p-3.5 bg-white border-b border-[#d8dbdf] text-xs space-y-2.5 shadow-sm">
-          <div className="font-semibold text-[#17191c] text-[11.5px] flex items-center justify-between">
+        <form onSubmit={handleAddSubmit} className="p-3 bg-white border-b border-[#d8dbdf] text-xs space-y-2 shadow-sm shrink-0">
+          <div className="font-semibold text-[#17191c] text-[11px] flex items-center justify-between">
             <span>新增 Agent 座位</span>
             <span className="text-[10px] text-[#6b7280] font-mono">热插拔接入</span>
           </div>
@@ -140,7 +267,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
             <select
               value={newHarness}
               onChange={(e) => handleHarnessChange(e.target.value)}
-              className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2.5 py-1.5 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] font-mono"
+              className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2.5 py-1 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] font-mono"
             >
               {availableHarnesses.map((h) => (
                 <option key={h} value={h}>
@@ -157,27 +284,27 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
               value={newSeatId}
               onChange={(e) => setNewSeatId(e.target.value)}
               placeholder="agent://harness/worker-..."
-              className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2.5 py-1.5 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] font-mono"
+              className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2.5 py-1 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] font-mono"
             />
           </div>
 
           <div className="flex gap-2">
             <div className="flex-1">
-              <label className="text-[10px] text-[#6b7280] font-mono uppercase block mb-1">别名 (可选)</label>
+              <label className="text-[10px] text-[#6b7280] font-mono uppercase block mb-1">别名</label>
               <input
                 type="text"
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
                 placeholder="如: 代码审查员"
-                className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2.5 py-1.5 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c]"
+                className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2 py-1 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c]"
               />
             </div>
-            <div className="w-24">
+            <div className="w-20">
               <label className="text-[10px] text-[#6b7280] font-mono uppercase block mb-1">角色</label>
               <select
                 value={newRole}
                 onChange={(e) => setNewRole(e.target.value as any)}
-                className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-2 py-1.5 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] font-mono"
+                className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[3px] px-1.5 py-1 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] font-mono"
               >
                 <option value="worker">Worker</option>
                 <option value="lead">Lead</option>
@@ -193,23 +320,23 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="px-2.5 py-1 rounded text-[#6b7280] hover:text-[#17191c] text-[11px] font-mono cursor-pointer"
+              className="px-2 py-0.5 rounded text-[#6b7280] hover:text-[#17191c] text-[11px] font-mono cursor-pointer"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-3.5 py-1 rounded-[3px] bg-[#17191c] hover:bg-[#2a2e33] text-white text-[11px] font-mono font-medium cursor-pointer disabled:opacity-50"
+              className="px-3 py-0.5 rounded-[3px] bg-[#17191c] hover:bg-[#2a2e33] text-white text-[11px] font-mono font-medium cursor-pointer disabled:opacity-50"
             >
-              {isSubmitting ? "创建中…" : "确认添加"}
+              {isSubmitting ? "创建中…" : "添加"}
             </button>
           </div>
         </form>
       )}
 
       {/* Seats List */}
-      <div className="p-3 space-y-3 flex-1">
+      <div className="p-3 space-y-2.5 overflow-y-auto flex-1">
         {seatList.length === 0 ? (
           <div className="p-4 text-xs text-[#6b7280] text-center font-mono">
             暂无注册座位
@@ -223,8 +350,6 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
             };
 
             const isLead = seat.role === "lead";
-
-            // P2-1: Consistent user-friendly primary title (label/alias priority), agentName moved to secondary
             const primaryTitle = seat.label || seat.seatId.split("/").pop();
             const subtitle = seat.agentName
               ? `${seat.agentName} · ${seat.seatId}`
@@ -244,44 +369,46 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
 
             const isMenuOpen = activeMenuSeatId === seat.seatId;
 
+            // S2-12: Context Gauge ratio calculation
+            const hasContextMetrics = Boolean(seat.contextSize && seat.contextSize > 0);
+            const contextRatio = hasContextMetrics ? ((seat.contextUsed || 0) / seat.contextSize!) : 0;
+            const isNearCapacity = contextRatio > 0.8;
+
             return (
               <div
                 key={seat.seatId}
                 id={`seat-${encodeURIComponent(seat.seatId)}`}
                 data-name={seat.seatId}
                 data-label={primaryTitle}
-                className={`relative rounded-[6px] p-3.5 transition-all group ${
+                className={`relative rounded-[6px] p-3 transition-all group ${
                   isLead
-                    ? "bg-white border border-[#17191c] shadow-sm hover:shadow"
-                    : "bg-[#f6f7f8] border border-[#b9bec4] hover:border-[#17191c] hover:bg-white hover:shadow-sm"
+                    ? "bg-white border border-[#17191c] shadow-2xs hover:shadow-xs"
+                    : "bg-[#f6f7f8] border border-[#b9bec4] hover:border-[#17191c] hover:bg-white hover:shadow-2xs"
                 }`}
               >
                 {/* Header */}
-                <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
                     {/* Animated throw/catch avatar icon */}
                     <div
                       id={`seat-icon-${encodeURIComponent(seat.seatId)}`}
-                      className={`badge inline-flex items-center justify-center w-7 h-7 rounded-[5px] origin-center select-none ${
+                      className={`badge inline-flex items-center justify-center w-6 h-6 rounded-[5px] origin-center select-none ${
                         isLead
                           ? "bg-[#17191c] border border-[#17191c] text-white shadow-sm"
                           : "bg-[#eceef0] border border-[#b9bec4] text-[#43484f]"
                       }`}
                       title={isLead ? "主 Agent (Leader)" : "工作 Agent (Worker)"}
                     >
-                      <span className="text-[12px]">{isLead ? "👑" : "🤖"}</span>
+                      <span className="text-[11px]">{isLead ? "👑" : "🤖"}</span>
                     </div>
 
-                    <span
-                      className="text-[11px] font-mono font-medium px-2 py-0.5 rounded border border-[#d8dbdf] bg-white text-[#43484f]"
-                    >
+                    <span className="text-[10.5px] font-mono font-medium px-1.5 py-0.2 rounded border border-[#d8dbdf] bg-white text-[#43484f]">
                       {config.label}
                     </span>
 
-                    {/* P1-2: Amber badge when actual Agent differs from config */}
                     {isMismatch && (
                       <span
-                        className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#fef3c7] text-[#b45309] border border-[#fde68a]"
+                        className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[#fef3c7] text-[#b45309] border border-[#fde68a]"
                         title={`实际 Agent 为 ${seat.agentName}，与配置的 harness "${seat.harness}" 不符`}
                       >
                         ⚠️ 配置不符
@@ -291,14 +418,13 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
 
                   <div className="flex items-center gap-1.5 relative">
                     {isLead && (
-                      <span className="text-[9px] font-mono font-bold tracking-widest uppercase px-1.5 py-0.5 rounded bg-[#17191c] text-white">
+                      <span className="text-[9px] font-mono font-bold tracking-widest uppercase px-1.5 py-0.2 rounded bg-[#17191c] text-white">
                         LEAD
                       </span>
                     )}
 
                     <StatusIndicator status={seat.status} />
 
-                    {/* P1-1: Actions menu toggle */}
                     <button
                       onClick={() => setActiveMenuSeatId(isMenuOpen ? null : seat.seatId)}
                       className="p-1 rounded text-[#6b7280] hover:text-[#17191c] hover:bg-[#e2e8f0] transition-colors cursor-pointer text-xs"
@@ -345,33 +471,58 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                   </div>
                 </div>
 
-                {/* P2-1: Label/alias as primary title */}
-                <div className="text-[13px] font-semibold text-[#17191c] truncate mb-0.5" title={primaryTitle}>
+                {/* Primary title */}
+                <div className="text-[12.5px] font-semibold text-[#17191c] truncate mb-0.5" title={primaryTitle}>
                   {primaryTitle}
                 </div>
 
-                {/* Secondary subtitle: agentName / harness · seatId */}
-                <div className="text-[10px] font-mono text-[#6b7280] truncate" title={subtitle}>
+                {/* Subtitle */}
+                <div className="text-[9.5px] font-mono text-[#6b7280] truncate" title={subtitle}>
                   {subtitle}
                 </div>
 
-                {/* P2-1: Model tag & heterogeneous model badge */}
+                {/* Model tag & Heterogeneous model badge */}
                 {seat.model && (
                   <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
                     <span
-                      className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#d8dbdf] text-[#43484f] inline-flex items-center gap-1"
-                      title={`当前模型: ${seat.model}`}
+                      className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-white border border-[#d8dbdf] text-[#43484f] inline-flex items-center gap-1"
+                      title={`当前运行模型: ${seat.model}`}
                     >
                       <span className="text-[8px] text-[#0e7569]">⚡</span>
                       {seat.model}
                     </span>
                     {isModelMismatch && (
                       <span
-                        className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#fef3c7] text-[#b45309] border border-[#fde68a]"
-                        title={`座位配置为 "${seat.harness}"，但实际运行模型为异构的 "${seat.model}"`}
+                        className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[#fef3c7] text-[#b45309] border border-[#fde68a]"
+                        title={`座位配置为 "${seat.harness}"，但实际由异构模型 "${seat.model}" 驱动`}
                       >
                         异构模型
                       </span>
+                    )}
+                  </div>
+                )}
+
+                {/* S2-12: Context Gauge */}
+                {hasContextMetrics && (
+                  <div className="mt-2 pt-1.5 border-t border-[#d8dbdf]/60">
+                    <div className="flex items-center justify-between text-[9px] font-mono mb-1">
+                      <span className="text-[#6b7280]">上下文使用:</span>
+                      <span className={isNearCapacity ? "text-[#b45309] font-semibold" : "text-[#43484f]"}>
+                        {((seat.contextUsed || 0) / 1000).toFixed(1)}k / {(seat.contextSize! / 1000).toFixed(0)}k ({Math.round(contextRatio * 100)}%)
+                      </span>
+                    </div>
+                    <div className="w-full bg-[#e3e5e8] h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isNearCapacity ? "bg-[#b45309]" : "bg-[#0e7569]"
+                        }`}
+                        style={{ width: `${Math.min(100, Math.round(contextRatio * 100))}%` }}
+                      />
+                    </div>
+                    {isNearCapacity && (
+                      <div className="mt-1 text-[8.5px] font-mono text-[#b45309]">
+                        ⚠️ 上下文快满了，建议新建会话
+                      </div>
                     )}
                   </div>
                 )}

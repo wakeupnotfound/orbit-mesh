@@ -1,4 +1,5 @@
 import path from "node:path";
+import fs from "node:fs";
 import type {
   AgentEvent,
   HarnessKind,
@@ -204,6 +205,30 @@ export class AcpAdapter implements AgentAdapter {
     const runId = `${task.taskId}_${Date.now()}`;
     const promptText = renderPrompt(task, seat.spec);
 
+    let promptPayload: string | any[] = promptText;
+    if (task.attachments && task.attachments.length > 0) {
+      const blocks: any[] = [{ type: "text", text: promptText }];
+      for (const att of task.attachments) {
+        if (att.filePath && fs.existsSync(att.filePath)) {
+          if (att.kind === "image") {
+            const base64Data = fs.readFileSync(att.filePath).toString("base64");
+            blocks.push({
+              type: "image",
+              data: base64Data,
+              mimeType: att.mime,
+            });
+          } else {
+            blocks.push({
+              type: "resource_link",
+              uri: `file://${path.resolve(att.filePath)}`,
+              name: att.name,
+            });
+          }
+        }
+      }
+      promptPayload = blocks;
+    }
+
     let rawResolveDone!: (outcome: RunOutcome) => void;
     const donePromise = new Promise<RunOutcome>((resolve) => {
       rawResolveDone = resolve;
@@ -248,7 +273,7 @@ export class AcpAdapter implements AgentAdapter {
     // Asynchronously execute prompt without blocking submit
     (async () => {
       try {
-        const promptRes = await seat.session.prompt(promptText);
+        const promptRes = await seat.session.prompt(promptPayload as any);
         if (activeRun.isSettled) return;
 
         translator.onPromptResult(promptRes);
@@ -345,6 +370,54 @@ export class AcpAdapter implements AgentAdapter {
       status: seat.status,
       lastSeenAt: seat.lastSeenAt,
     };
+  }
+
+  async resetHarnessSession(seatHandle: SeatHandle, opts?: { cwd?: string }): Promise<void> {
+    const seat = this.seats.get(seatHandle.spec.seatId);
+    if (!seat || seat.isDisposed) {
+      throw new SeatDisposedError(`Seat ${seatHandle.spec.seatId} is disposed`);
+    }
+
+    if (seat.status === "working" || seat.currentRun !== null) {
+      throw new SeatBusyError(`Seat ${seatHandle.spec.seatId} is busy with another run`);
+    }
+
+    const newCwd = opts?.cwd ?? seat.spec.cwd;
+    seat.spec.cwd = newCwd;
+    (seatHandle.spec as any).cwd = newCwd;
+
+    // Close previous session
+    await seat.session.close().catch(() => {});
+
+    // Create fresh ACP session with updated/retained cwd
+    const newSession = await seat.client.newSession({
+      cwd: newCwd,
+      mcpServers: seat.spec.mcpServers,
+    });
+
+    newSession.setPermissionPolicy(async (req) => {
+      const allowOpt = req.options?.find(
+        (o) => o.kind === "allow_always" || o.kind === "allow_once"
+      );
+      if (allowOpt) {
+        return { outcome: "selected", optionId: allowOpt.optionId };
+      }
+      const firstOpt = req.options?.[0];
+      if (firstOpt) {
+        return { outcome: "selected", optionId: firstOpt.optionId };
+      }
+      return { outcome: "cancelled" };
+    });
+
+    seat.session = newSession;
+    seat.status = "idle";
+    seat.lastSeenAt = new Date().toISOString();
+
+    this.eventSink?.({
+      type: "seat.ready",
+      seatId: seat.spec.seatId,
+      sessionRef: newSession.id,
+    });
   }
 
   async dispose(seatHandle: SeatHandle): Promise<void> {

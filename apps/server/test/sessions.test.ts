@@ -1,0 +1,235 @@
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { WebSocket } from "ws";
+import { FakeAdapter } from "@orbit/adapter-sdk";
+import { bootServer } from "../src/boot.js";
+
+describe("S2 Sessions, Workspaces & Attachments API", () => {
+  it("S2-2 & S2-13: sessions CRUD and workspace validation API", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sess-api-"));
+    const fakeAdapter = new FakeAdapter("codex");
+
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59961, token: "sess-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/main",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: { globalConcurrency: 4, maxQueuePerSeat: 8 },
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      journalDir: tmpDir,
+      logger: false,
+    });
+    await instance.server.listen({ host: "127.0.0.1", port: 59961 });
+
+    const baseUrl = "http://127.0.0.1:59961";
+
+    // 1. S2-13: POST /api/workspaces/validate
+    const validRes = await fetch(`${baseUrl}/api/workspaces/validate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: process.cwd() }),
+    });
+    expect(validRes.status).toBe(200);
+    const validData: any = await validRes.json();
+    expect(validData.ok).toBe(true);
+    expect(validData.isGitRepo).toBe(true);
+
+    const invalidRes = await fetch(`${baseUrl}/api/workspaces/validate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "/definitely/nonexistent/workspace/xyz" }),
+    });
+    expect(invalidRes.status).toBe(200);
+    const invalidData: any = await invalidRes.json();
+    expect(invalidData.ok).toBe(false);
+
+    // 2. GET /api/sessions: initially contains sess_legacy
+    const listRes1 = await fetch(`${baseUrl}/api/sessions`);
+    expect(listRes1.status).toBe(200);
+    const listData1: any = await listRes1.json();
+    expect(listData1.sessions.length).toBeGreaterThanOrEqual(1);
+    expect(listData1.sessions[0].id).toBe("sess_legacy");
+
+    // 3. POST /api/sessions: creates a new session
+    const createRes = await fetch(`${baseUrl}/api/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "重构网络层",
+        workspace: process.cwd(),
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const createdSession: any = await createRes.json();
+    expect(createdSession.id).toContain("sess_");
+    expect(createdSession.title).toBe("重构网络层");
+
+    // 4. PATCH /api/sessions/:id: renames session
+    const patchRes = await fetch(`${baseUrl}/api/sessions/${createdSession.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "重构网络层 V2" }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patchedData: any = await patchRes.json();
+    expect(patchedData.title).toBe("重构网络层 V2");
+
+    // 5. DELETE /api/sessions/:id: soft-archives session
+    const delRes = await fetch(`${baseUrl}/api/sessions/${createdSession.id}`, {
+      method: "DELETE",
+    });
+    expect(delRes.status).toBe(200);
+    const listAfter = await (await fetch(`${baseUrl}/api/sessions`)).json();
+    expect((listAfter as any).sessions.some((s: any) => s.id === createdSession.id)).toBe(false);
+
+    await instance.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("S2-3 & S2-14: session isolation and conflict rule when running tasks", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sess-iso-"));
+    const fakeAdapter = new FakeAdapter("codex", {
+      delayMs: 2000, // Deliberate delay so task stays in 'running' state
+    });
+
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59962, token: "iso-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/main",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: { globalConcurrency: 4, maxQueuePerSeat: 8 },
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      journalDir: tmpDir,
+      logger: false,
+    });
+    await instance.server.listen({ host: "127.0.0.1", port: 59962 });
+    const baseUrl = "http://127.0.0.1:59962";
+
+    // Create session A and session B
+    const sessA = instance.sessionStore.create({ title: "Session A", workspace: process.cwd() });
+    const sessB = instance.sessionStore.create({ title: "Session B", workspace: process.cwd() });
+
+    // Connect Client A to session A
+    const wsA = new WebSocket(`ws://127.0.0.1:59962/ws?t=iso-token&session=${sessA.id}`);
+    const framesA: any[] = [];
+    wsA.on("message", (d) => framesA.push(JSON.parse(d.toString())));
+    await new Promise((r) => wsA.on("open", r));
+
+    // Connect Client B to session B
+    const wsB = new WebSocket(`ws://127.0.0.1:59962/ws?t=iso-token&session=${sessB.id}`);
+    const framesB: any[] = [];
+    wsB.on("message", (d) => framesB.push(JSON.parse(d.toString())));
+    await new Promise((r) => wsB.on("open", r));
+
+    // Send task in Session A
+    wsA.send(
+      JSON.stringify({
+        v: 1,
+        type: "send",
+        payload: { text: "task in session A" },
+      })
+    );
+
+    // Wait 500ms for task to enter running
+    await new Promise((r) => setTimeout(r, 500));
+
+    // S2-14: Conflict rule verification - creating new session or changing workspace while task running returns 409
+    const conflictRes = await fetch(`${baseUrl}/api/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Session C",
+        workspace: "/some/other/dir",
+      }),
+    });
+    expect(conflictRes.status).toBe(409);
+    const conflictJson: any = await conflictRes.json();
+    expect(conflictJson.error).toContain("正在执行的任务");
+
+    // S2-3: Frame isolation - Session B client must NEVER receive chat/event frames from Session A!
+    const chatFramesB = framesB.filter((f) => f.type === "chat");
+    expect(chatFramesB.length).toBe(0);
+
+    const taskFramesB = framesB.filter((f) => f.type === "task");
+    expect(taskFramesB.length).toBe(0);
+
+    wsA.close();
+    wsB.close();
+    await instance.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("S2-6: attachment upload restrictions and retrieval", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-att-test-"));
+
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59963, token: "att-token" },
+        harnesses: {},
+        seats: [],
+        dispatcher: { globalConcurrency: 4, maxQueuePerSeat: 8 },
+      },
+      journalDir: tmpDir,
+      logger: false,
+    });
+    await instance.server.listen({ host: "127.0.0.1", port: 59963 });
+    const baseUrl = "http://127.0.0.1:59963";
+
+    // 1. Upload small image via JSON base64
+    const imgData = Buffer.from("fake-png-image-content-bytes");
+    const uploadRes = await fetch(`${baseUrl}/api/attachments?session=sess_legacy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: "test-diagram.png",
+        mime: "image/png",
+        base64: imgData.toString("base64"),
+      }),
+    });
+    expect(uploadRes.status).toBe(201);
+    const attObj: any = await uploadRes.json();
+    expect(attObj.id).toBeDefined();
+    expect(attObj.name).toBe("test-diagram.png");
+    expect(attObj.kind).toBe("image");
+
+    // 2. Retrieve attachment via GET /api/attachments/:id
+    const getRes = await fetch(`${baseUrl}/api/attachments/${attObj.id}`);
+    expect(getRes.status).toBe(200);
+    const fetchedBuf = Buffer.from(await getRes.arrayBuffer());
+    expect(fetchedBuf.toString()).toBe("fake-png-image-content-bytes");
+
+    // 3. Upload file exceeding 20MB is rejected with 400
+    const hugeBuf = Buffer.alloc(21 * 1024 * 1024); // 21MB
+    const rejectRes = await fetch(`${baseUrl}/api/attachments?session=sess_legacy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: "huge-data.bin",
+        mime: "application/octet-stream",
+        base64: hugeBuf.toString("base64"),
+      }),
+    });
+    expect(rejectRes.status).toBe(400);
+
+    await instance.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+});

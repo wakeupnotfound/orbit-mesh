@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
+import fs from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import type {
   AgentEvent,
@@ -154,7 +155,28 @@ export class DshAdapter implements AgentAdapter {
     seat.lastSeenAt = new Date().toISOString();
 
     const runId = `${task.taskId}_${Date.now()}`;
-    const promptText = renderPrompt(task, seat.spec);
+    let promptText = renderPrompt(task, seat.spec);
+
+    if (task.attachments && task.attachments.length > 0) {
+      const targetCwd = task.constraints?.cwd ?? seat.spec.cwd;
+      const destDir = path.join(targetCwd, ".orbit-attachments");
+      if (!fs.existsSync(destDir)) {
+        try {
+          fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
+        } catch {}
+      }
+      let attList = "\n\nAttachments:";
+      for (const att of task.attachments) {
+        if (att.filePath && fs.existsSync(att.filePath)) {
+          const destFile = path.join(destDir, att.name);
+          try {
+            fs.copyFileSync(att.filePath, destFile);
+            attList += `\n- [${att.kind === "image" ? "Image" : "File"}] ${destFile}`;
+          } catch {}
+        }
+      }
+      promptText += attList;
+    }
 
     let rawResolveDone!: (outcome: RunOutcome) => void;
     const donePromise = new Promise<RunOutcome>((resolve) => {
@@ -435,6 +457,33 @@ export class DshAdapter implements AgentAdapter {
       status: seat.currentRun !== null ? "working" : seat.status,
       lastSeenAt: seat.lastSeenAt,
     };
+  }
+
+  async resetHarnessSession(seatHandle: SeatHandle, opts?: { cwd?: string }): Promise<void> {
+    const seat = this.seats.get(seatHandle.spec.seatId);
+    if (!seat || seat.isDisposed) {
+      throw new SeatDisposedError(`Seat ${seatHandle.spec.seatId} is disposed`);
+    }
+
+    if (seat.status === "working" || seat.currentRun !== null) {
+      throw new SeatBusyError(`Seat ${seatHandle.spec.seatId} is busy with another run`);
+    }
+
+    if (opts?.cwd) {
+      seat.spec.cwd = opts.cwd;
+      (seatHandle.spec as any).cwd = opts.cwd;
+    }
+
+    // Reset cross-task session reference for one-shot DSH
+    seat.sessionRef = undefined;
+    seat.status = "idle";
+    seat.lastSeenAt = new Date().toISOString();
+
+    this.eventSink?.({
+      type: "seat.ready",
+      seatId: seat.spec.seatId,
+      sessionRef: undefined,
+    });
   }
 
   async dispose(seatHandle: SeatHandle): Promise<void> {

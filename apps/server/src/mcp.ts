@@ -196,6 +196,7 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
               const from = callerSeat.seatId;
               // Checkpoint 3: parentTaskId points to lead's current task
               const parentTaskId = ctx.dispatcher.currentTaskOfSeat(from) ?? null;
+              const parentTask = parentTaskId ? ctx.router.getTaskRecord(parentTaskId) : undefined;
 
               const envelope = ctx.router.createTask({
                 from,
@@ -204,6 +205,8 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
                 goal: args.goal,
                 context: args.context,
                 parentTaskId,
+                sessionId: parentTask?.envelope?.sessionId,
+                attachments: parentTask?.envelope?.attachments,
               });
 
               const record: TaskRecord = {

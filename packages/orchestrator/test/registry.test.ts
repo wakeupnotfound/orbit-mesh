@@ -92,4 +92,38 @@ describe("SeatRegistry (B1-2)", () => {
     registry.setStatus("agent://codex/worker-1", "working");
     expect(registry.get("agent://codex/worker-1")?.status).toBe("working");
   });
+
+  it("S2-10: resetSeat and resetAllSeats invoke adapter resetHarnessSession and update cwd", async () => {
+    const registry = new SeatRegistry();
+    const adapter = new FakeAdapter();
+    registry.registerAdapter("fake", adapter);
+
+    const seatHandle = await adapter.createSeat({
+      seatId: "agent://codex/w1",
+      harness: "codex",
+      cwd: "/old/dir",
+    });
+
+    const entry: SeatEntry = {
+      seatId: "agent://codex/w1",
+      harness: "codex",
+      role: "worker",
+      adapterId: "fake",
+      handle: seatHandle,
+      status: "idle",
+      cwd: "/old/dir",
+      lastSeenAt: new Date().toISOString(),
+    };
+    registry.addSeat(entry);
+
+    // Reset with new cwd
+    await registry.resetSeat("agent://codex/w1", { cwd: "/new/dir" });
+    expect(entry.cwd).toBe("/new/dir");
+    expect(seatHandle.spec.cwd).toBe("/new/dir");
+
+    // Reset all seats with another cwd
+    await registry.resetAllSeats({ cwd: "/workspace/v2" });
+    expect(entry.cwd).toBe("/workspace/v2");
+    expect(seatHandle.spec.cwd).toBe("/workspace/v2");
+  });
 });

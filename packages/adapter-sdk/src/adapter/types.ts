@@ -71,6 +71,8 @@ export interface AgentAdapter {
   interrupt(run: RunHandle, reason: string): Promise<void>;
   health(seat: SeatHandle): Promise<SeatHealth>;
   dispose(seat: SeatHandle): Promise<void>;
+  /** S2-10: Reset harness session context and optionally switch workspace cwd */
+  resetHarnessSession?(seat: SeatHandle, opts?: { cwd?: string }): Promise<void>;
   /** 事件出口：adapter 不自己推送，由 Broker 注入 */
   onEvent(sink: (event: AgentEvent) => void): void;
 }

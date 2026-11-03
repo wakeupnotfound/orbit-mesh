@@ -51,13 +51,27 @@ export type Constraints = z.infer<typeof ConstraintsSchema>;
 /** 预先解析一次，避免 .default({}) 绕过内层默认值。 */
 export const DEFAULT_CONSTRAINTS: Constraints = ConstraintsSchema.parse({});
 
+export const AttachmentSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  mime: z.string().min(1),
+  size: z.number().int().nonnegative(),
+  kind: z.enum(["image", "file"]),
+  sha256: z.string().min(1),
+  filePath: z.string().optional(),
+  url: z.string().optional(),
+});
+export type Attachment = z.infer<typeof AttachmentSchema>;
+
 export const TaskEnvelopeSchema = z.object({
   taskId: z.string().min(1),
   parentTaskId: z.string().min(1).nullish(),
+  sessionId: z.string().optional(),
   from: SeatIdSchema,
   to: SeatIdSchema,
   intent: IntentSchema,
   goal: z.string().min(1),
+  attachments: z.array(AttachmentSchema).optional(),
   context: z.record(z.string(), z.unknown()).default({}),
   constraints: ConstraintsSchema.default(DEFAULT_CONSTRAINTS),
   idempotencyKey: z.string().min(8).optional(),
@@ -75,6 +89,20 @@ export const ArtifactSchema = z.object({
   path: z.string().min(1),
   kind: z.string().min(1),
 });
+
+export const SessionMetaSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  workspace: z.string().min(1),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  lastSeq: z.number().int().nonnegative().default(0),
+  archived: z.boolean().default(false),
+  inheritedSessionId: z.string().optional(),
+  messageCount: z.number().int().nonnegative().optional(),
+  runningTasks: z.number().int().nonnegative().optional(),
+});
+export type SessionMeta = z.infer<typeof SessionMetaSchema>;
 
 export const AgentReportSchema = z.object({
   status: ReportStatusSchema,
@@ -158,6 +186,8 @@ export const SeatViewSchema = z.object({
   cwd: z.string().optional(),
   agentName: z.string().optional(),
   agentVersion: z.string().optional(),
+  contextUsed: z.number().int().nonnegative().optional(),
+  contextSize: z.number().int().nonnegative().optional(),
 });
 export type SeatView = z.infer<typeof SeatViewSchema>;
 
@@ -168,6 +198,8 @@ export const TaskViewSchema = z.object({
   goal: z.string().min(1),
   state: z.enum(["queued", "running", "done", "failed", "cancelled", "timeout"]),
   parentTaskId: z.string().nullable().optional(),
+  sessionId: z.string().optional(),
+  attachments: z.array(AttachmentSchema).optional(),
   startedAt: z.string().optional(),
   finishedAt: z.string().optional(),
 });
@@ -175,12 +207,14 @@ export type TaskView = z.infer<typeof TaskViewSchema>;
 
 export const ChatMessageSchema = z.object({
   id: z.string().min(1),
+  sessionId: z.string().optional(),
   runId: z.string().optional(),
   taskId: z.string().optional(),
   clientMsgId: z.string().optional(), // S7: for local echo deduplication
   sender: z.string().min(1),
   channel: z.enum(["user", "assistant", "thought", "system"]).optional(),
   text: z.string().optional(),
+  attachments: z.array(AttachmentSchema).optional(),
   toolCall: z
     .object({
       toolCallId: z.string().optional(),
@@ -215,14 +249,18 @@ export const ServerFrameSchema = z.discriminatedUnion("type", [
   z.object({
     v: z.literal(1),
     seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
     type: z.literal("hello"),
     payload: z.object({ serverId: z.string().min(1), resumed: z.boolean() }),
   }),
   z.object({
     v: z.literal(1),
     seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
     type: z.literal("snapshot"),
     payload: z.object({
+      sessionId: z.string().optional(),
+      workspace: z.string().optional(),
       seats: z.array(SeatViewSchema),
       tasks: z.array(TaskViewSchema),
       lastSeq: z.number().int().nonnegative(),
@@ -234,6 +272,7 @@ export const ServerFrameSchema = z.discriminatedUnion("type", [
   z.object({
     v: z.literal(1),
     seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
     type: z.literal("history"),
     payload: z.object({
       messages: z.array(ChatMessageSchema),
@@ -243,24 +282,28 @@ export const ServerFrameSchema = z.discriminatedUnion("type", [
   z.object({
     v: z.literal(1),
     seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
     type: z.literal("event"),
     payload: AgentEventSchema,
   }),
   z.object({
     v: z.literal(1),
     seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
     type: z.literal("task"),
     payload: TaskViewSchema,
   }),
   z.object({
     v: z.literal(1),
     seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
     type: z.literal("seat"),
     payload: SeatViewSchema,
   }),
   z.object({
     v: z.literal(1),
     seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
     type: z.literal("chat"),
     payload: ChatMessageSchema,
   }),
@@ -272,8 +315,10 @@ export const ClientFrameSchema = z.discriminatedUnion("type", [
     v: z.literal(1),
     type: z.literal("send"),
     payload: z.object({
-      text: z.string().min(1),
+      text: z.string().default(""),
       clientMsgId: z.string().optional(),
+      sessionId: z.string().optional(),
+      attachments: z.array(z.string()).optional(),
     }),
   }),
   z.object({

@@ -23,6 +23,8 @@ export function toTaskView(record: TaskRecord): TaskView {
     goal: record.envelope.goal,
     state: record.state === "dispatched" ? "running" : record.state,
     parentTaskId: record.parentTaskId,
+    sessionId: record.envelope.sessionId,
+    attachments: record.envelope.attachments,
     startedAt: record.startedAt,
     finishedAt: record.finishedAt,
   };
