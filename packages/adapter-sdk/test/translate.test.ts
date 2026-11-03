@@ -248,6 +248,40 @@ describe("AcpEventTranslator", () => {
     expect(AgentEventSchema.safeParse(result).success).toBe(true);
   });
 
+  it("P2-2: filters known non-fatal harness warning prefixes into adapter.warn instead of polluting text.delta", () => {
+    const events: AgentEvent[] = [];
+    const t = new AcpEventTranslator(sampleBinding, (e) => events.push(e));
+    t.start();
+
+    // 1. Send metadata warning chunk
+    t.onUpdate({
+      sessionUpdate: "agent_message_chunk",
+      content: {
+        type: "text",
+        text: "Model metadata for gemini-3.8-flash not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+      },
+    });
+
+    // 2. Send actual answer chunk
+    t.onUpdate({
+      sessionUpdate: "agent_message_chunk",
+      content: {
+        type: "text",
+        text: "Real answer: 47 files",
+      },
+    });
+
+    const warns = events.filter((e) => e.type === "adapter.warn");
+    const deltas = events.filter((e) => e.type === "text.delta");
+
+    expect(warns.length).toBe(1);
+    expect((warns[0] as any).code).toBe("harness.warning");
+    expect((warns[0] as any).message).toContain("Model metadata for gemini-3.8-flash not found");
+
+    expect(deltas.length).toBe(1);
+    expect((deltas[0] as any).text).toBe("Real answer: 47 files");
+  });
+
   it("Q3 probe: automates start() so run.started is never skipped even if caller forgets start()", () => {
     const events: AgentEvent[] = [];
     const t = new AcpEventTranslator(sampleBinding, (e) => events.push(e));

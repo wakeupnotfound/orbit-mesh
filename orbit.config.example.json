@@ -11,10 +11,11 @@
         "-y",
         "@zed-industries/claude-code-acp"
       ],
+      "model": "claude-sonnet-5-5",
       "env": {
-        "CLAUDE_CONFIG_DIR": "/Users/juheng/Documents/AgentProjects/orbit-mesh/.claude-home",
-        "ANTHROPIC_BASE_URL": "http://127.0.0.1:8045",
-        "ANTHROPIC_API_KEY": "sk-REDACTED-ROTATE-ME",
+        "CLAUDE_CONFIG_DIR": "./.claude-home",
+        "ANTHROPIC_BASE_URL": "${ANTHROPIC_BASE_URL:-http://127.0.0.1:8045}",
+        "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}",
         "ANTHROPIC_MODEL": "claude-sonnet-5-5",
         "ANTHROPIC_DEFAULT_MODEL": "claude-sonnet-5-5"
       }
@@ -25,15 +26,16 @@
         "-y",
         "@zed-industries/codex-acp"
       ],
+      "model": "gemini-3.8-flash",
       "env": {
-        "CODEX_HOME": "/Users/juheng/Documents/AgentProjects/orbit-mesh/.codex-home"
+        "CODEX_HOME": "./.codex-home"
       }
     },
     "dsh": {
       "command": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
       "args": [],
       "env": {
-        "DSH_HOME": "/Users/juheng/Documents/AgentProjects/orbit-mesh/.dsh-home"
+        "DSH_HOME": "./.dsh-home"
       }
     }
   },
@@ -41,21 +43,23 @@
     {
       "seatId": "agent://claude-code/lead",
       "harness": "claude-code",
-      "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
+      "model": "claude-sonnet-5-5",
+      "cwd": ".",
       "role": "lead",
       "label": "claude-lead"
     },
     {
       "seatId": "agent://codex/worker-1",
       "harness": "codex",
-      "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
+      "model": "gemini-3.8-flash",
+      "cwd": ".",
       "role": "worker",
       "label": "codex-worker"
     },
     {
       "seatId": "agent://dsh/worker-1",
       "harness": "dsh",
-      "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
+      "cwd": ".",
       "role": "worker",
       "label": "dsh-worker"
     }

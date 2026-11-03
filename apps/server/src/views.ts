@@ -8,6 +8,7 @@ export function toSeatView(entry: SeatEntry): SeatView {
     role: entry.role,
     status: entry.status,
     label: entry.label ?? entry.handle.spec.label,
+    model: entry.model ?? entry.handle.spec.model ?? entry.handle.agentInfo?.model,
     cwd: entry.cwd ?? entry.handle.spec.cwd,
     agentName: entry.agentName,
     agentVersion: entry.agentVersion,

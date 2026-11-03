@@ -24,6 +24,15 @@ const KNOWN_ACP_UPDATE_KINDS = new Set([
   "compaction_summary_chunk",
 ]);
 
+/**
+ * P2-2: Known non-fatal harness warning prefixes.
+ * Filters noisy runtime warnings out of agent text streams / resultText into adapter.warn.
+ */
+const HARNESS_WARNING_PREFIXES = [
+  /^Model metadata for .* not found/i,
+  /^WARNING:\s*proceeding,\s*even though/i,
+];
+
 export class AcpEventTranslator {
   private readonly binding: RunBinding;
   private readonly emit: (event: AgentEvent) => void;
@@ -110,6 +119,17 @@ export class AcpEventTranslator {
       case "agent_message_chunk": {
         const text = this.extractText(update);
         if (text && text.length > 0) {
+          const trimmed = text.trim();
+          if (HARNESS_WARNING_PREFIXES.some((re) => re.test(trimmed))) {
+            this.emit({
+              type: "adapter.warn",
+              runId: this.binding.runId,
+              code: "harness.warning",
+              message: trimmed,
+            });
+            return;
+          }
+
           this.emit({
             type: "text.delta",
             runId: this.binding.runId,

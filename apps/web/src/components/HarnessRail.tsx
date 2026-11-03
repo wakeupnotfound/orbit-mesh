@@ -236,6 +236,12 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                 !seat.harness.toLowerCase().includes(seat.agentName.toLowerCase())
             );
 
+            const isModelMismatch = Boolean(
+              seat.model &&
+                ((seat.harness === "codex" && !seat.model.toLowerCase().includes("gpt") && !seat.model.toLowerCase().includes("codex") && !seat.model.toLowerCase().includes("o1") && !seat.model.toLowerCase().includes("o3")) ||
+                 (seat.harness === "claude-code" && !seat.model.toLowerCase().includes("claude")))
+            );
+
             const isMenuOpen = activeMenuSeatId === seat.seatId;
 
             return (
@@ -348,6 +354,27 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                 <div className="text-[10px] font-mono text-[#6b7280] truncate" title={subtitle}>
                   {subtitle}
                 </div>
+
+                {/* P2-1: Model tag & heterogeneous model badge */}
+                {seat.model && (
+                  <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                    <span
+                      className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#d8dbdf] text-[#43484f] inline-flex items-center gap-1"
+                      title={`当前模型: ${seat.model}`}
+                    >
+                      <span className="text-[8px] text-[#0e7569]">⚡</span>
+                      {seat.model}
+                    </span>
+                    {isModelMismatch && (
+                      <span
+                        className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#fef3c7] text-[#b45309] border border-[#fde68a]"
+                        title={`座位配置为 "${seat.harness}"，但实际运行模型为异构的 "${seat.model}"`}
+                      >
+                        异构模型
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })

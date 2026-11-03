@@ -22,6 +22,7 @@ export interface SeatEntry {
   agentName?: string;
   agentVersion?: string;
   label?: string;
+  model?: string;
   cwd?: string;
 }
 

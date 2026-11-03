@@ -13,6 +13,7 @@ export interface SeatSpec {
   harness: HarnessKind;
   cwd: string; // 绝对路径
   label?: string;
+  model?: string;
   env?: Record<string, string>;
   role?: "lead" | "worker";
   mcpServers?: McpServerSpec[];
@@ -57,6 +58,7 @@ export interface SeatHandle {
     name: string;
     version?: string;
     title?: string;
+    model?: string;
   };
   readonly pid?: number;
 }

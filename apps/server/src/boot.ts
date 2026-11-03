@@ -293,13 +293,23 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   // 3. createSeat() for each configured seat
   for (const seatCfg of config.seats) {
     const adapter = adapters.get(seatCfg.harness);
+    const harnessCfg = config.harnesses[seatCfg.harness];
+    const configuredModel =
+      seatCfg.model ||
+      harnessCfg?.model ||
+      seatCfg.env?.ANTHROPIC_MODEL ||
+      seatCfg.env?.MODEL ||
+      harnessCfg?.env?.ANTHROPIC_MODEL ||
+      harnessCfg?.env?.MODEL;
+
     if (!adapter || !availableHarnesses.has(seatCfg.harness)) {
       registry.addSeat({
         seatId: seatCfg.seatId,
         harness: seatCfg.harness,
         role: seatCfg.role,
+        model: configuredModel,
         adapterId: seatCfg.harness,
-        handle: { spec: seatCfg, handleId: seatCfg.seatId },
+        handle: { spec: { ...seatCfg, model: configuredModel }, handleId: seatCfg.seatId },
         status: "offline",
         lastSeenAt: new Date().toISOString(),
       });
@@ -325,8 +335,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         seatId: seatCfg.seatId,
         harness: seatCfg.harness,
         role: seatCfg.role,
+        model: configuredModel,
         adapterId: seatCfg.harness,
-        handle: { spec: seatCfg, handleId: seatCfg.seatId },
+        handle: { spec: { ...seatCfg, model: configuredModel }, handleId: seatCfg.seatId },
         status: "idle",
         lastSeenAt: new Date().toISOString(),
       };
@@ -337,6 +348,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         harness: seatCfg.harness,
         cwd: seatCfg.cwd,
         label: seatCfg.label,
+        model: configuredModel,
         env: seatCfg.env,
         role: seatCfg.role,
         mcpServers,
@@ -346,6 +358,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       entry.agentName = handle.agentInfo?.name;
       entry.agentVersion = handle.agentInfo?.version;
       entry.label = seatCfg.label;
+      entry.model = handle.agentInfo?.model || configuredModel;
       entry.cwd = seatCfg.cwd;
 
       if (handle.pid) {
