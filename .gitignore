@@ -12,6 +12,7 @@ coverage/
 .orbit/
 .dsh-home/
 .claude-home/
+.codex-home/
 apps/desktop/src-tauri/binaries/
 apps/desktop/src-tauri/target/
 .cargo/

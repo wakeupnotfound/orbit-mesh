@@ -283,6 +283,9 @@ describe("M1 Event Sourcing & Crash-Consistent Journal", () => {
     // Message count matches exactly across server restart!
     expect(snapshotAfterReboot.messages.length).toBe(countBefore);
 
+    // M1 Time Invariant: Historical timestamps must not reset to reboot time
+    expect(userMsgAfter.timestamp).toBe(userMsgBefore!.timestamp);
+
     await instance2.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });

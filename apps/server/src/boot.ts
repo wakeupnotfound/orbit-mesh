@@ -128,9 +128,20 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
 
   let serverProjection: StoreState = initialStoreState;
   for (const record of records) {
+    const frameWithTs =
+      record.frame.type === "event" || record.frame.type === "chat"
+        ? {
+            ...record.frame,
+            payload: {
+              ...(record.frame.payload as any),
+              ts: (record.frame.payload as any).ts || record.ts,
+            },
+          }
+        : record.frame;
+
     serverProjection = reduceAction(serverProjection, {
       kind: "frame",
-      frame: record.frame,
+      frame: frameWithTs as any,
     });
   }
   journal.isReplaying = false;

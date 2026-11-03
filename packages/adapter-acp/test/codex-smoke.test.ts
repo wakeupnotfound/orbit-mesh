@@ -2,28 +2,13 @@ import { describe, it, expect } from "vitest";
 import { execSync } from "node:child_process";
 import { AcpAdapter } from "../src/adapter.js";
 
+import fs from "node:fs";
+import path from "node:path";
+
 function checkCodexCanRun(): boolean {
-  try {
-    const probe = JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: 1,
-        clientCapabilities: { fs: false, terminal: false },
-        clientInfo: { name: "probe", version: "1.0.0" },
-      },
-    });
-    const output = execSync("npx --yes @zed-industries/codex-acp", {
-      input: probe + "\n",
-      encoding: "utf8",
-      stdio: ["pipe", "pipe", "pipe"],
-      timeout: 10000,
-    });
-    return output.includes('"protocolVersion"');
-  } catch {
-    return false;
-  }
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const home = process.env.CODEX_HOME || path.join(repoRoot, ".codex-home");
+  return fs.existsSync(path.join(home, "auth.json"));
 }
 
 const hasCodex = checkCodexCanRun();
@@ -34,6 +19,7 @@ describe.skipIf(!hasCodex)("Codex ACP Adapter Smoke Test (A5-8)", () => {
       kind: "codex",
       command: "npx",
       args: ["--yes", "@zed-industries/codex-acp"],
+      env: { CODEX_HOME: process.env.CODEX_HOME || path.join(path.resolve(import.meta.dirname, "../../.."), ".codex-home") },
     });
 
     const seatHandle = await adapter.createSeat({

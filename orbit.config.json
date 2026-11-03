@@ -19,6 +19,16 @@
         "ANTHROPIC_DEFAULT_MODEL": "claude-sonnet-5-5"
       }
     },
+    "codex": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@zed-industries/codex-acp"
+      ],
+      "env": {
+        "CODEX_HOME": "/Users/juheng/Documents/AgentProjects/orbit-mesh/.codex-home"
+      }
+    },
     "dsh": {
       "command": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
       "args": [],
@@ -34,6 +44,13 @@
       "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
       "role": "lead",
       "label": "claude-lead"
+    },
+    {
+      "seatId": "agent://codex/worker-1",
+      "harness": "codex",
+      "cwd": "/Users/juheng/Documents/AgentProjects/orbit-mesh",
+      "role": "worker",
+      "label": "codex-worker"
     },
     {
       "seatId": "agent://dsh/worker-1",
