@@ -73,6 +73,17 @@ export class Dispatcher {
             }
           }
         }
+      } else if (event.type === "run.finished") {
+        const taskId = this.runIdToTaskId.get(event.runId);
+        const task = taskId ? this.tasks.get(taskId) : undefined;
+        if (task && event.usage) {
+          const seat = this.registry.get(task.envelope.to);
+          if (seat) {
+            seat.contextUsed = event.usage.contextUsed ?? seat.contextUsed;
+            seat.contextSize = event.usage.contextSize ?? seat.contextSize;
+            this.registry.onSeatChange?.(seat);
+          }
+        }
       }
     });
   }

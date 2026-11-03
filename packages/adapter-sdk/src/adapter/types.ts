@@ -29,6 +29,7 @@ export interface HarnessCapabilities {
   verifiedAt: string; // ISO 时间，probe 时刷新
   mcpCapabilities?: Record<string, unknown>;
   lifecycle?: "persistent" | "one-shot";
+  reportsUsage?: boolean;
 }
 
 export interface SeatHealth {

@@ -188,6 +188,7 @@ export const SeatViewSchema = z.object({
   agentVersion: z.string().optional(),
   contextUsed: z.number().int().nonnegative().optional(),
   contextSize: z.number().int().nonnegative().optional(),
+  reportsUsage: z.boolean().optional(),
 });
 export type SeatView = z.infer<typeof SeatViewSchema>;
 

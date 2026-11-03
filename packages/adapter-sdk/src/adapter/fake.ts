@@ -61,6 +61,7 @@ export class FakeAdapter implements AgentAdapter {
       structuredReport: false,
       transport: "jsonrpc",
       verifiedAt: new Date().toISOString(),
+      reportsUsage: true,
     };
   }
 

@@ -130,6 +130,12 @@ export class SessionStore {
     return true;
   }
 
+  resetMessageCounts(): void {
+    for (const s of this.sessions.values()) {
+      s.messageCount = 0;
+    }
+  }
+
   touch(id: string, lastSeq?: number, incMessage = false): void {
     const existing = this.sessions.get(id);
     if (!existing) return;

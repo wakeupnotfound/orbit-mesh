@@ -311,7 +311,9 @@ export function setupHttpRoutes(
           buffer,
           file.mimetype
         );
-        reply.status(201).send(attachment);
+        // S2 P3-3: Strip internal server filePath from public response
+        const { filePath: _fp, ...publicAttachment } = attachment;
+        reply.status(201).send(publicAttachment);
       } catch (err: any) {
         reply.status(400).send({ error: err.message });
       }
@@ -329,7 +331,9 @@ export function setupHttpRoutes(
           buffer,
           body.mime || "application/octet-stream"
         );
-        reply.status(201).send(attachment);
+        // S2 P3-3: Strip internal server filePath from public response
+        const { filePath: _fp, ...publicAttachment } = attachment;
+        reply.status(201).send(publicAttachment);
       } catch (err: any) {
         reply.status(400).send({ error: err.message });
       }

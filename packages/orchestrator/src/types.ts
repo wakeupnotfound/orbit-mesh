@@ -24,6 +24,8 @@ export interface SeatEntry {
   label?: string;
   model?: string;
   cwd?: string;
+  contextUsed?: number;
+  contextSize?: number;
 }
 
 export type TaskState =

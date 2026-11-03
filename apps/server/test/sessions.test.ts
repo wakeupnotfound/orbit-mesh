@@ -209,6 +209,8 @@ describe("S2 Sessions, Workspaces & Attachments API", () => {
     expect(attObj.id).toBeDefined();
     expect(attObj.name).toBe("test-diagram.png");
     expect(attObj.kind).toBe("image");
+    // P3-3: Internal server filePath must NOT leak to client
+    expect(attObj.filePath).toBeUndefined();
 
     // 2. Retrieve attachment via GET /api/attachments/:id
     const getRes = await fetch(`${baseUrl}/api/attachments/${attObj.id}`);
@@ -230,6 +232,86 @@ describe("S2 Sessions, Workspaces & Attachments API", () => {
     expect(rejectRes.status).toBe(400);
 
     await instance.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("P3-2: startup replay recalculates accurate messageCount for sess_legacy and all sessions", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-count-test-"));
+    const fakeAdapter = new FakeAdapter("codex");
+
+    // 1. Boot Server 1
+    const instance1 = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59964, token: "cnt-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/main",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: { globalConcurrency: 4, maxQueuePerSeat: 8 },
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      journalDir: tmpDir,
+      logger: false,
+    });
+    await instance1.server.listen({ host: "127.0.0.1", port: 59964 });
+
+    // Append 5 chat messages to sess_legacy in journal with strictly increasing seq
+    for (let i = 1; i <= 5; i++) {
+      const seq = instance1.bus.nextSeq();
+      instance1.journal.appendFrame(
+        seq,
+        {
+          v: 1,
+          seq,
+          sessionId: "sess_legacy",
+          type: "chat",
+          payload: {
+            id: `usr_${i}`,
+            sessionId: "sess_legacy",
+            sender: "You",
+            channel: "user",
+            text: `hello ${i}`,
+            timestamp: "12:00:00",
+          },
+        },
+        "sess_legacy"
+      );
+    }
+
+    await instance1.shutdown();
+
+    // 2. Boot Server 2 (Reboot) with same journal
+    const instance2 = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59964, token: "cnt-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/main",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: { globalConcurrency: 4, maxQueuePerSeat: 8 },
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      journalDir: tmpDir,
+      logger: false,
+    });
+    await instance2.server.listen({ host: "127.0.0.1", port: 59964 });
+
+    // P3-2: sess_legacy messageCount must equal 5 on reboot!
+    const legacySess = instance2.sessionStore.get("sess_legacy");
+    expect(legacySess).toBeDefined();
+    expect(legacySess!.messageCount).toBe(5);
+
+    await instance2.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 });

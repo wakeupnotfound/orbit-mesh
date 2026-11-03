@@ -98,6 +98,7 @@ export class DshAdapter implements AgentAdapter {
             transport: "cli-jsonl",
             lifecycle: "one-shot",
             verifiedAt: new Date().toISOString(),
+            reportsUsage: true,
           });
         } else {
           reject(new Error(`dsh probe exited with code ${code}`));

@@ -98,6 +98,7 @@ export class AcpAdapter implements AgentAdapter {
         transport: "jsonrpc",
         lifecycle: "persistent",
         verifiedAt: new Date().toISOString(),
+        reportsUsage: this.kind === "codex" || this.profile.command.includes("codex"),
         ...(mcpCapabilities ? { mcpCapabilities } : {}),
       };
     } finally {

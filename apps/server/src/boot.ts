@@ -183,6 +183,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   const { records, maxSeq } = journal.readValidRecords();
   bus.setInitialSeq(maxSeq);
 
+  // S2 P3: Recount exact messages from journal so sess_legacy and all sessions have accurate counts
+  sessionStore.resetMessageCounts();
+
   for (const record of records) {
     const sid = record.sessionId || "sess_legacy";
     const frameWithTs =
@@ -211,8 +214,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       frame: frameWithTs as any,
     });
     sessionProjections.set(sid, proj);
-    sessionStore.touch(sid, record.seq);
+    sessionStore.touch(sid, record.seq, record.frame.type === "chat");
   }
+  sessionStore.save();
   journal.isReplaying = false;
 
   // Build Fastify Server
@@ -343,9 +347,11 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   }
 
   // 2. probe() each harness
+  const probedCaps = new Map<string, any>();
   for (const [harnessName, adapter] of adapters.entries()) {
     try {
       const caps = await adapter.probe();
+      probedCaps.set(harnessName, caps);
       availableHarnesses.add(harnessName);
       if (opts.logger !== false) {
         console.log(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
@@ -427,6 +433,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       entry.label = seatCfg.label;
       entry.model = handle.agentInfo?.model || configuredModel;
       entry.cwd = seatCfg.cwd;
+      entry.capabilities = probedCaps.get(seatCfg.harness);
 
       if (handle.pid) {
         registerChild(journal.dir, {

@@ -229,7 +229,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                     <span className="truncate max-w-[130px]" title={sess.workspace}>
                       📁 {sess.workspace.split("/").pop() || sess.workspace}
                     </span>
-                    <span>{sess.messageCount || 0} 消息</span>
+                    <span>{sess.messageCount !== undefined && sess.messageCount !== null ? `${sess.messageCount} 消息` : "— 消息"}</span>
                   </div>
                 </div>
               );
@@ -502,8 +502,8 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                   </div>
                 )}
 
-                {/* S2-12: Context Gauge */}
-                {hasContextMetrics && (
+                {/* S2-12 & P3-1: Context Gauge or Empty/Unreported State */}
+                {hasContextMetrics ? (
                   <div className="mt-2 pt-1.5 border-t border-[#d8dbdf]/60">
                     <div className="flex items-center justify-between text-[9px] font-mono mb-1">
                       <span className="text-[#6b7280]">上下文使用:</span>
@@ -524,6 +524,11 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                         ⚠️ 上下文快满了，建议新建会话
                       </div>
                     )}
+                  </div>
+                ) : (
+                  <div className="mt-2 pt-1.5 border-t border-[#d8dbdf]/60 flex items-center justify-between text-[9px] font-mono text-[#6b7280]">
+                    <span>上下文使用:</span>
+                    <span className="text-[#8a909a]">{seat.reportsUsage === false ? "该 harness 不上报" : "—"}</span>
                   </div>
                 )}
               </div>

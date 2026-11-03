@@ -12,6 +12,9 @@ export function toSeatView(entry: SeatEntry): SeatView {
     cwd: entry.cwd ?? entry.handle.spec.cwd,
     agentName: entry.agentName,
     agentVersion: entry.agentVersion,
+    contextUsed: entry.contextUsed,
+    contextSize: entry.contextSize,
+    reportsUsage: entry.capabilities?.reportsUsage,
   };
 }
 
