@@ -11,6 +11,7 @@ import type {
 } from "@orbit/orchestrator";
 import type { OrbitConfig } from "./config.js";
 import { toSeatView } from "./views.js";
+import { HarnessVersionService } from "./version.js";
 
 export interface HttpContext {
   registry: SeatRegistry;
@@ -27,6 +28,7 @@ export function setupHttpRoutes(
   server: FastifyInstance,
   ctx: HttpContext
 ): void {
+  const versionService = new HarnessVersionService();
   // Authentication check helper
   const verifyToken = (req: FastifyRequest, reply: FastifyReply): boolean => {
     const query = req.query as { t?: string };
@@ -144,10 +146,20 @@ export function setupHttpRoutes(
     }
   });
 
-  // 4. GET /api/harnesses (unauthenticated)
+  // 4. GET /api/harnesses (unauthenticated, lazy version inspection)
   server.get("/api/harnesses", async () => {
+    const views = await versionService.getHarnessViews(ctx.config, ctx.registry, false);
     return {
-      harnesses: Array.from(ctx.availableHarnesses || []),
+      harnesses: views,
+    };
+  });
+
+  // 4.1 POST /api/harnesses/refresh (authenticated, forces fresh version probe)
+  server.post("/api/harnesses/refresh", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const views = await versionService.getHarnessViews(ctx.config, ctx.registry, true);
+    return {
+      harnesses: views,
     };
   });
 

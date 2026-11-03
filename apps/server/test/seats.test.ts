@@ -115,6 +115,26 @@ describe("Seat and Role Management API (P1-1)", () => {
     expect(instance.registry.list().length).toBe(1);
     expect(instance.registry.get("agent://dsh/dynamic-worker")).toBeUndefined();
 
+    // 6. S1-3: GET /api/harnesses returns structured views
+    const hRes = await fetch(`${baseUrl}/api/harnesses`);
+    expect(hRes.status).toBe(200);
+    const hData: any = await hRes.json();
+    expect(Array.isArray(hData.harnesses)).toBe(true);
+    expect(hData.harnesses.length).toBe(5);
+    const dshView = hData.harnesses.find((h: any) => h.id === "dsh");
+    expect(dshView).toBeDefined();
+
+    // 7. S1-3: POST /api/harnesses/refresh triggers on-demand probe
+    const refreshRes = await fetch(`${baseUrl}/api/harnesses/refresh`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-token",
+      },
+    });
+    expect(refreshRes.status).toBe(200);
+    const refreshData: any = await refreshRes.json();
+    expect(Array.isArray(refreshData.harnesses)).toBe(true);
+
     await instance.shutdown();
   });
 });

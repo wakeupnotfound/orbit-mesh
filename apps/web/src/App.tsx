@@ -4,6 +4,7 @@ import { ChatPanel } from "./components/ChatPanel.js";
 import { TaskGraph } from "./components/TaskGraph.js";
 import { ApprovalInbox } from "./components/ApprovalInbox.js";
 import { PacketLayer } from "./components/PacketLayer.js";
+import { SettingsDrawer } from "./components/SettingsDrawer.js";
 import {
   initialStoreState,
   reduceAction,
@@ -13,20 +14,27 @@ import { FakeTransport, type SceneName } from "./transport/fake.js";
 import { WsTransport } from "./transport/ws.js";
 import type { ServerFrame, Transport } from "./transport/types.js";
 
-type ConnectionMode = "live" | "demo";
-
 export const App: React.FC = () => {
-  // Check if token exists in URL query param (?t=...)
+  // Query parameters
   const queryParams = new URLSearchParams(
     typeof window !== "undefined" ? window.location.search : ""
   );
   const urlToken = queryParams.get("t");
+  const isDemoParam = queryParams.get("demo") === "1";
+  const typingParam = queryParams.get("typing");
 
-  const [mode, setMode] = useState<ConnectionMode>(urlToken ? "live" : "demo");
+  // S1-4 & S1-5: Live is the single primary mode; Demo is only enabled if ?demo=1
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(isDemoParam);
   const [activeScene, setActiveScene] = useState<SceneName>("single-hop");
   const [isPlaying, setIsPlaying] = useState(true);
-  const [smoothTyping, setSmoothTyping] = useState(true);
+
+  // S1-1: Smooth typing defaults to true, debugging bypass via ?typing=off
+  const [smoothTyping] = useState<boolean>(typingParam !== "off");
+
   const [authExpired, setAuthExpired] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [currentToken, setCurrentToken] = useState<string>(urlToken || "");
+
   const [state, dispatch] = useReducer(reduceAction, initialStoreState);
   const transportRef = useRef<Transport | null>(null);
   const [thinkingSeconds, setThinkingSeconds] = useState(0);
@@ -49,14 +57,36 @@ export const App: React.FC = () => {
     };
   }, [state.isSubmitting, state.activeRunStartedAt]);
 
+  // S1-5: Bootstrap token if not present in URL
+  useEffect(() => {
+    if (!urlToken && !isDemoMode) {
+      const origin =
+        typeof window !== "undefined" && window.location.origin
+          ? window.location.origin
+          : "http://127.0.0.1:53292";
+
+      fetch("/api/bootstrap", { headers: { Origin: origin } })
+        .then((res) => {
+          if (res.ok) return res.json();
+          throw new Error("Bootstrap failed");
+        })
+        .then((data) => {
+          if (data.token) {
+            setCurrentToken(data.token);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [urlToken, isDemoMode]);
+
   useEffect(() => {
     let transport: Transport;
 
-    if (mode === "live") {
+    if (!isDemoMode) {
       const loc = window.location;
       const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
       const wsHost = loc.host || "127.0.0.1:53292";
-      const token = urlToken || "auto";
+      const token = currentToken || urlToken || "auto";
       const wsUrl = `${wsProtocol}//${wsHost}/ws?t=${token}`;
       const wsTransport = new WsTransport(wsUrl);
       wsTransport.onAuthFailed = () => {
@@ -80,10 +110,9 @@ export const App: React.FC = () => {
       unsub();
       transport.disconnect();
     };
-  }, [mode, activeScene]);
+  }, [isDemoMode, activeScene, currentToken]);
 
   const handleSceneChange = (scene: SceneName) => {
-    setMode("demo");
     setActiveScene(scene);
     setIsPlaying(true);
     if (transportRef.current instanceof FakeTransport) {
@@ -130,12 +159,15 @@ export const App: React.FC = () => {
 
   const [availableHarnesses, setAvailableHarnesses] = useState<string[]>([
     "claude-code",
+    "codex",
     "dsh",
   ]);
 
   useEffect(() => {
-    // Fetch available harnesses on load (passing Origin header)
-    const origin = typeof window !== "undefined" && window.location.origin ? window.location.origin : "http://127.0.0.1:53292";
+    const origin =
+      typeof window !== "undefined" && window.location.origin
+        ? window.location.origin
+        : "http://127.0.0.1:53292";
     fetch("/api/bootstrap", { headers: { Origin: origin } })
       .then((res) => res.json())
       .then((data) => {
@@ -153,7 +185,7 @@ export const App: React.FC = () => {
     role: "lead" | "worker";
     label?: string;
   }) => {
-    const token = urlToken || "auto";
+    const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats?t=${token}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -166,7 +198,7 @@ export const App: React.FC = () => {
   };
 
   const handleSetRole = async (seatId: string, role: "lead" | "worker") => {
-    const token = urlToken || "auto";
+    const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}?t=${token}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -179,7 +211,7 @@ export const App: React.FC = () => {
   };
 
   const handleRemoveSeat = async (seatId: string) => {
-    const token = urlToken || "auto";
+    const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}?t=${token}`, {
       method: "DELETE",
     });
@@ -211,9 +243,9 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#fafafa] text-[#17191c]">
-      {/* Top Console Bar */}
+      {/* Top Console Bar (S1-4: Cleaned to Brand, Seq, and Settings Gear) */}
       <header className="h-14 border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex items-center justify-between shrink-0 select-none z-30">
-        {/* Brand & Status */}
+        {/* Brand */}
         <div className="flex items-center gap-5">
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
@@ -225,97 +257,59 @@ export const App: React.FC = () => {
             </span>
           </div>
 
-          <div className="h-4 w-[1px] bg-[#d8dbdf]" />
-
-          {/* Mode Switcher */}
-          <div className="flex items-center gap-1 bg-[#f2f3f4] p-1 rounded-[4px] border border-[#d8dbdf]">
-            <button
-              onClick={() => setMode("live")}
-              className={`px-3 py-1 rounded-[3px] text-xs font-medium transition-all cursor-pointer font-mono ${
-                mode === "live"
-                  ? "bg-[#17191c] text-white shadow-sm font-semibold"
-                  : "text-[#43484f] hover:text-[#17191c]"
-              }`}
-            >
-              🟢 真实服务 (Live WS)
-            </button>
-            <button
-              onClick={() => setMode("demo")}
-              className={`px-3 py-1 rounded-[3px] text-xs font-medium transition-all cursor-pointer font-mono ${
-                mode === "demo"
-                  ? "bg-[#17191c] text-white shadow-sm font-semibold"
-                  : "text-[#43484f] hover:text-[#17191c]"
-              }`}
-            >
-              🎭 演示场景 (Demo)
-            </button>
-          </div>
-
-          {/* Scene Selector (in demo mode) */}
-          {mode === "demo" && (
-            <div className="flex items-center gap-1 bg-[#f2f3f4] p-1 rounded-[4px] border border-[#d8dbdf]">
-              {(
-                [
-                  ["single-hop", "单跳派活"],
-                  ["three-hop", "三跳重试"],
-                  ["failure", "审批安全中断"],
-                ] as const
-              ).map(([sceneKey, label]) => (
-                <button
-                  key={sceneKey}
-                  onClick={() => handleSceneChange(sceneKey)}
-                  className={`px-2.5 py-1 rounded-[3px] text-xs font-medium transition-all cursor-pointer font-mono ${
-                    activeScene === sceneKey
-                      ? "bg-white text-[#17191c] shadow-sm font-semibold border border-[#d8dbdf]"
-                      : "text-[#43484f] hover:text-[#17191c]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          {/* S1-6: Hidden Demo Controls (only visible when ?demo=1) */}
+          {isDemoMode && (
+            <>
+              <div className="h-4 w-[1px] bg-[#d8dbdf]" />
+              <div className="flex items-center gap-1 bg-[#f2f3f4] p-1 rounded-[4px] border border-[#d8dbdf]">
+                {(
+                  [
+                    ["single-hop", "单跳派活"],
+                    ["three-hop", "三跳重试"],
+                    ["failure", "审批安全中断"],
+                  ] as const
+                ).map(([sceneKey, label]) => (
+                  <button
+                    key={sceneKey}
+                    onClick={() => handleSceneChange(sceneKey)}
+                    className={`px-2.5 py-1 rounded-[3px] text-xs font-medium transition-all cursor-pointer font-mono ${
+                      activeScene === sceneKey
+                        ? "bg-white text-[#17191c] shadow-sm font-semibold border border-[#d8dbdf]"
+                        : "text-[#43484f] hover:text-[#17191c]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
           )}
         </div>
 
-        {/* Playback Controls & Stats */}
+        {/* Right side: Demo playback (if ?demo=1) + Seq Counter + Settings Gear */}
         <div className="flex items-center gap-4">
-          {mode === "demo" && (
-            <div className="flex items-center gap-2">
+          {isDemoMode && (
+            <div className="flex items-center gap-1.5">
               <button
                 onClick={handleTogglePlay}
-                className="px-3 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#17191c] text-xs font-mono font-medium text-[#17191c] transition-colors cursor-pointer"
+                className="px-2.5 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#17191c] text-xs font-mono font-medium text-[#17191c] transition-colors cursor-pointer"
               >
                 {isPlaying ? "⏸ 暂停" : "▶ 播放"}
               </button>
               <button
                 onClick={handleStep}
-                className="px-3 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#d8dbdf] text-xs font-mono font-medium text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer"
+                className="px-2.5 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#d8dbdf] text-xs font-mono font-medium text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer"
               >
                 ⏭ 单步
               </button>
               <button
                 onClick={handleReset}
-                className="px-3 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#d8dbdf] text-xs font-mono font-medium text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer"
+                className="px-2.5 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#d8dbdf] text-xs font-mono font-medium text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer"
               >
                 ↺ 重置
               </button>
             </div>
           )}
-
-          {/* F2-6: Smooth Typing Toggle */}
-          <button
-            onClick={() => setSmoothTyping(!smoothTyping)}
-            className={`px-2.5 py-1 rounded-[3px] text-xs font-mono border transition-colors cursor-pointer ${
-              smoothTyping
-                ? "bg-[#17191c] text-white border-[#17191c]"
-                : "bg-white text-[#6b7280] border-[#d8dbdf] hover:border-[#17191c]"
-            }`}
-            title="开启后模拟 45 字/秒打字机吐字并显示光标"
-          >
-            {smoothTyping ? "✨ 平滑打字: 开" : "⚡ 平滑打字: 关"}
-          </button>
-
-          <div className="h-4 w-[1px] bg-[#d8dbdf]" />
 
           <div className="flex items-center gap-2 font-mono text-xs">
             <span className="text-[#6b7280]">seq:</span>
@@ -323,6 +317,17 @@ export const App: React.FC = () => {
               {state.lastSeq}
             </span>
           </div>
+
+          <div className="h-4 w-[1px] bg-[#d8dbdf]" />
+
+          {/* S1-4: Settings Gear Button */}
+          <button
+            onClick={() => setIsSettingsOpen(true)}
+            className="p-1.5 rounded-[4px] hover:bg-[#f2f3f4] text-[#43484f] hover:text-[#17191c] border border-transparent hover:border-[#d8dbdf] transition-all cursor-pointer text-sm"
+            title="Harness 设置与版本同步"
+          >
+            ⚙
+          </button>
         </div>
       </header>
 
@@ -371,6 +376,13 @@ export const App: React.FC = () => {
             state.activeApproval &&
             handleApprovalRespond(state.activeApproval.approvalId, "reject")
           }
+        />
+
+        {/* S1-4: Settings Drawer */}
+        <SettingsDrawer
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          token={currentToken || urlToken || undefined}
         />
       </main>
     </div>

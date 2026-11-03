@@ -11,6 +11,10 @@
         "-y",
         "@zed-industries/claude-code-acp"
       ],
+      "versionCommand": [
+        "claude",
+        "--version"
+      ],
       "model": "claude-sonnet-5-5",
       "env": {
         "CLAUDE_CONFIG_DIR": "./.claude-home",
@@ -26,6 +30,10 @@
         "-y",
         "@zed-industries/codex-acp"
       ],
+      "versionCommand": [
+        "codex",
+        "--version"
+      ],
       "model": "gemini-3.8-flash",
       "env": {
         "CODEX_HOME": "./.codex-home"
@@ -34,9 +42,29 @@
     "dsh": {
       "command": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
       "args": [],
+      "versionCommand": [
+        "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+        "--version"
+      ],
       "env": {
         "DSH_HOME": "./.dsh-home"
       }
+    },
+    "opencode": {
+      "command": "opencode",
+      "args": [],
+      "versionCommand": [
+        "opencode",
+        "--version"
+      ]
+    },
+    "openclaw": {
+      "command": "openclaw",
+      "args": [],
+      "versionCommand": [
+        "openclaw",
+        "--version"
+      ]
     }
   },
   "seats": [

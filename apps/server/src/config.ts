@@ -7,6 +7,7 @@ import { HarnessKindSchema } from "@orbit/protocol";
 export const HarnessConfigSchema = z.object({
   command: z.string().min(1),
   args: z.array(z.string()).default([]),
+  versionCommand: z.array(z.string()).optional(),
   model: z.string().optional(),
   env: z.record(z.string(), z.string()).optional(),
 });
