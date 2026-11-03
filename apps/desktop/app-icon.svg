@@ -1,9 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="112" fill="#17191c"/>
-  <circle cx="256" cy="256" r="160" fill="none" stroke="#2a3038" stroke-width="8" stroke-dasharray="12 16"/>
-  <circle cx="256" cy="256" r="96" fill="none" stroke="#0e7569" stroke-width="12" stroke-dasharray="8 12"/>
-  <!-- Paper airplane in SwarmDeck style -->
-  <path d="M 160 330 L 350 160 L 270 350 L 240 280 Z" fill="#fafafa"/>
-  <path d="M 350 160 L 240 280 L 270 350 Z" fill="#d8dbdf"/>
-  <circle cx="350" cy="160" r="12" fill="#10b981"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="bg" cx="0.34" cy="0.26" r="0.92">
+      <stop offset="0" stop-color="#242C28"/>
+      <stop offset="1" stop-color="#111614"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="0" y1="1" x2="0.9" y2="0">
+      <stop offset="0" stop-color="#0E9F6E"/>
+      <stop offset="1" stop-color="#5EEAD4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="url(#bg)"/>
+
+  <path d="M 236 780 A 330 330 0 0 1 780 236" fill="none" stroke="url(#arc)" stroke-width="44"
+        stroke-linecap="round"/>
+  <path d="M 300 834 A 356 356 0 0 1 834 300" fill="none" stroke="#2E3C35" stroke-width="14"
+        stroke-linecap="round" stroke-dasharray="3 24" opacity="0.8"/>
+
+  <g transform="translate(636 330) rotate(36) translate(-300 -300) scale(21.5)">
+    <path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"
+          fill="#F7FAF8"/>
+    <path d="m21.854 2.147-10.94 10.939" stroke="#17191C" stroke-width="1.45" fill="none" stroke-linecap="round"/>
+  </g>
 </svg>
