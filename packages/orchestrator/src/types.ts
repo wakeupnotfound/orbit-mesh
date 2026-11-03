@@ -23,6 +23,7 @@ export interface SeatEntry {
   agentVersion?: string;
   label?: string;
   model?: string;
+  actualModel?: string;
   cwd?: string;
   contextUsed?: number;
   contextSize?: number;

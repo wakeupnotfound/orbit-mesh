@@ -53,6 +53,17 @@ describe("S2 Sessions, Workspaces & Attachments API", () => {
     const invalidData: any = await invalidRes.json();
     expect(invalidData.ok).toBe(false);
 
+    // 1b. F4-#5: GET /api/fs/dirs lists subdirectories
+    const dirsRes = await fetch(`${baseUrl}/api/fs/dirs?path=${encodeURIComponent(process.cwd())}`);
+    expect(dirsRes.status).toBe(200);
+    const dirsData: any = await dirsRes.json();
+    expect(dirsData.path).toBe(process.cwd());
+    expect(Array.isArray(dirsData.dirs)).toBe(true);
+    expect(dirsData.dirs.some((d: any) => d.name === "src")).toBe(true);
+    expect(dirsData.dirs.some((d: any) => d.name === "test")).toBe(true);
+    // Skips node_modules
+    expect(dirsData.dirs.some((d: any) => d.name === "node_modules")).toBe(false);
+
     // 2. GET /api/sessions: initially contains sess_legacy
     const listRes1 = await fetch(`${baseUrl}/api/sessions`);
     expect(listRes1.status).toBe(200);

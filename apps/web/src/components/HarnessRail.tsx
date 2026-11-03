@@ -22,6 +22,15 @@ interface HarnessRailProps {
   availableHarnesses?: string[];
 }
 
+const HARNESS_ALIASES: Record<string, string[]> = {
+  "claude-code": ["claude", "anthropic"],
+  "codex": ["codex", "openai"],
+  "dsh": ["deepseek", "dsh"],
+  "opencode": ["opencode"],
+  "openclaw": ["openclaw"],
+  "hermes": ["hermes"],
+};
+
 const HARNESS_CONFIG: Record<
   string,
   { label: string; color: string; badgeBg: string }
@@ -355,16 +364,29 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
               ? `${seat.agentName} · ${seat.seatId}`
               : `${seat.harness} · ${seat.seatId}`;
 
+            // F4-#8: Alias table matching. DeepSeek Harness has agentName "DeepSeek Harness" and harness "dsh".
+            // Only flag mismatch if agentName is known and does NOT match any alias of configured harness,
+            // AND explicitly matches another known different harness.
             const isMismatch = Boolean(
-              seat.agentName &&
-                !seat.agentName.toLowerCase().includes(seat.harness.toLowerCase().replace("-code", "")) &&
-                !seat.harness.toLowerCase().includes(seat.agentName.toLowerCase())
+              seat.agentName && (() => {
+                const norm = seat.agentName.toLowerCase();
+                const currentAliases = HARNESS_ALIASES[seat.harness] || [seat.harness.toLowerCase()];
+                if (currentAliases.some((a) => norm.includes(a))) return false;
+
+                // Only flag if it explicitly belongs to another known harness alias
+                return Object.entries(HARNESS_ALIASES).some(
+                  ([h, otherAliases]) => h !== seat.harness && otherAliases.some((a) => norm.includes(a))
+                );
+              })()
             );
 
+            // F4-#7: 核心设计规范：配置值永远标注来源（如 ⚙ 配置），运行时值才允许标为实际（⚡ 实际）。禁止将静态猜测伪装成运行时事实。
+            const hasActualModel = Boolean(seat.actualModel);
+            const effectiveDisplayModel = seat.actualModel || seat.model;
             const isModelMismatch = Boolean(
-              seat.model &&
-                ((seat.harness === "codex" && !seat.model.toLowerCase().includes("gpt") && !seat.model.toLowerCase().includes("codex") && !seat.model.toLowerCase().includes("o1") && !seat.model.toLowerCase().includes("o3")) ||
-                 (seat.harness === "claude-code" && !seat.model.toLowerCase().includes("claude")))
+              seat.actualModel &&
+                ((seat.harness === "codex" && !seat.actualModel.toLowerCase().includes("gpt") && !seat.actualModel.toLowerCase().includes("codex") && !seat.actualModel.toLowerCase().includes("o1") && !seat.actualModel.toLowerCase().includes("o3")) ||
+                 (seat.harness === "claude-code" && !seat.actualModel.toLowerCase().includes("claude")))
             );
 
             const isMenuOpen = activeMenuSeatId === seat.seatId;
@@ -481,20 +503,30 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                   {subtitle}
                 </div>
 
-                {/* Model tag & Heterogeneous model badge */}
-                {seat.model && (
+                {/* Model tag & Heterogeneous model badge (F4-#7) */}
+                {effectiveDisplayModel && (
                   <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                    <span
-                      className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-white border border-[#d8dbdf] text-[#43484f] inline-flex items-center gap-1"
-                      title={`当前运行模型: ${seat.model}`}
-                    >
-                      <span className="text-[8px] text-[#0e7569]">⚡</span>
-                      {seat.model}
-                    </span>
+                    {hasActualModel ? (
+                      <span
+                        className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-white border border-[#0e7569] text-[#0e7569] inline-flex items-center gap-1"
+                        title={`实际运行模型: ${seat.actualModel}（来自运行时上报）`}
+                      >
+                        <span className="text-[8px] text-[#0e7569]">⚡</span>
+                        {seat.actualModel} (实际)
+                      </span>
+                    ) : (
+                      <span
+                        className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-[#f6f7f8] border border-[#d8dbdf] text-[#6b7280] inline-flex items-center gap-1"
+                        title={`配置模型: ${seat.model}（来自 Orbit 静态配置，不代表 harness 实际运行时模型）`}
+                      >
+                        <span className="text-[8px] text-[#6b7280]">⚙</span>
+                        {seat.model} (配置)
+                      </span>
+                    )}
                     {isModelMismatch && (
                       <span
                         className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[#fef3c7] text-[#b45309] border border-[#fde68a]"
-                        title={`座位配置为 "${seat.harness}"，但实际由异构模型 "${seat.model}" 驱动`}
+                        title={`配置模型为 "${seat.model}"，但实际由异构模型 "${seat.actualModel}" 驱动`}
                       >
                         异构模型
                       </span>

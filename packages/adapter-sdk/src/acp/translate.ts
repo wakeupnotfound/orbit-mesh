@@ -121,6 +121,17 @@ export class AcpEventTranslator {
         if (text && text.length > 0) {
           const trimmed = text.trim();
           if (HARNESS_WARNING_PREFIXES.some((re) => re.test(trimmed))) {
+            // F4-#7: Extract actual runtime model name if reported in metadata warning
+            const modelMatch = trimmed.match(/Model metadata for [`']?([a-zA-Z0-9_.-]+)[`']? not found/i);
+            if (modelMatch && modelMatch[1]) {
+              this.emit({
+                type: "adapter.warn",
+                runId: this.binding.runId,
+                code: "harness.model_detected",
+                message: modelMatch[1],
+              });
+            }
+
             this.emit({
               type: "adapter.warn",
               runId: this.binding.runId,

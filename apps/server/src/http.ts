@@ -245,6 +245,48 @@ export function setupHttpRoutes(
     reply.status(200).send({ ok: true, archived: true });
   });
 
+  // S2-13 & F4-#5: GET /api/fs/dirs?path=<abs>
+  server.get("/api/fs/dirs", async (req, reply) => {
+    const query = req.query as { path?: string };
+    const userHome = path.resolve(process.env.HOME || process.cwd());
+    let targetPath = query?.path ? path.resolve(query.path) : userHome;
+
+    if (!existsSync(targetPath)) {
+      targetPath = userHome;
+    }
+
+    try {
+      const st = fs.statSync(targetPath);
+      if (!st.isDirectory()) {
+        targetPath = path.dirname(targetPath);
+      }
+
+      const parent = path.dirname(targetPath);
+      const entries = fs.readdirSync(targetPath, { withFileTypes: true });
+      const dirs: { name: string; path: string }[] = [];
+
+      for (const ent of entries) {
+        if (ent.name.startsWith(".") || ent.name === "node_modules") continue;
+        if (ent.isDirectory() && !ent.isSymbolicLink()) {
+          dirs.push({
+            name: ent.name,
+            path: path.join(targetPath, ent.name),
+          });
+        }
+      }
+
+      dirs.sort((a, b) => a.name.localeCompare(b.name));
+
+      return {
+        path: targetPath,
+        parent: parent !== targetPath ? parent : null,
+        dirs,
+      };
+    } catch (err: any) {
+      reply.status(500).send({ error: err.message });
+    }
+  });
+
   // S2-13: POST /api/workspaces/validate
   server.post("/api/workspaces/validate", async (req, reply) => {
     const body = req.body as { path?: string };

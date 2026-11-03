@@ -233,14 +233,17 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
 
         let fromEl: HTMLElement | null = null;
         if (isFromConsole) {
-          fromEl =
-            document.querySelector<HTMLElement>("form input") ||
-            document.querySelector<HTMLElement>("form button") ||
-            document.querySelector<HTMLElement>("form");
-          if (fromEl) {
-            const rect = fromEl.getBoundingClientRect();
+          // F4-#6: Specific lookup for composer input, avoiding folded sidebar forms
+          const compInput = document.getElementById("composer-input");
+          const rect = compInput ? compInput.getBoundingClientRect() : null;
+          if (compInput && rect && rect.width > 0 && rect.height > 0) {
+            fromEl = compInput;
             fromX = rect.left + rect.width / 2;
             fromY = rect.top;
+          } else {
+            // Fallback to bottom center of viewport
+            fromX = window.innerWidth * 0.55;
+            fromY = window.innerHeight - 70;
           }
         } else {
           fromEl =
@@ -264,13 +267,16 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
 
         let toEl: HTMLElement | null = null;
         if (isToConsole) {
-          toEl =
-            document.querySelector<HTMLElement>("form input") ||
-            document.querySelector<HTMLElement>("form");
-          if (toEl) {
-            const rect = toEl.getBoundingClientRect();
+          // F4-#6: Specific lookup for composer input
+          const compInput = document.getElementById("composer-input");
+          const rect = compInput ? compInput.getBoundingClientRect() : null;
+          if (compInput && rect && rect.width > 0 && rect.height > 0) {
+            toEl = compInput;
             toX = rect.left + rect.width / 2;
             toY = rect.top;
+          } else {
+            toX = window.innerWidth * 0.55;
+            toY = window.innerHeight - 70;
           }
         } else {
           toEl =
@@ -323,9 +329,10 @@ export const PacketLayer: React.FC<PacketLayerProps> = ({ packets }) => {
         const mid = { x: fromX + dx / 2, y: fromY + dy / 2 };
         const head = Math.max(25, mid.y - 14);
 
-        // P2-3: 拱高基于 chord * 0.34 与头部余量限幅，保证长距离竖飞不削平
+        // P2-3 & F4-#6: 拱高基于 chord * 0.34 与头部余量限幅，保证长距离竖飞不削平且顶高不飞出视口(min Y >= 60)
         const apex = Math.max(24, Math.min(chord * 0.34, head * 0.8, 220));
-        const cp = { x: mid.x, y: mid.y - 2 * apex };
+        const cpY = Math.max(60, mid.y - 2 * apex);
+        const cp = { x: mid.x, y: cpY };
 
         const d = `M${fromX.toFixed(1)},${fromY.toFixed(1)} Q${cp.x.toFixed(1)},${cp.y.toFixed(1)} ${toX.toFixed(1)},${toY.toFixed(1)}`;
 

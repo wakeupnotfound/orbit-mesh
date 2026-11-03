@@ -84,6 +84,16 @@ export class Dispatcher {
             this.registry.onSeatChange?.(seat);
           }
         }
+      } else if (event.type === "adapter.warn" && event.code === "harness.model_detected" && event.runId) {
+        const taskId = this.runIdToTaskId.get(event.runId);
+        const task = taskId ? this.tasks.get(taskId) : undefined;
+        if (task) {
+          const seat = this.registry.get(task.envelope.to);
+          if (seat) {
+            seat.actualModel = event.message;
+            this.registry.onSeatChange?.(seat);
+          }
+        }
       }
     });
   }

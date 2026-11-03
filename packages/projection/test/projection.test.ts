@@ -195,4 +195,47 @@ describe("@orbit/projection (B1 Domain Projection)", () => {
     expect(nextState.messages.length).toBe(1);
     expect(nextState.messages[0]!.id).toBe("server_persisted_msg_1");
   });
+
+  it("F4-#1: applySnapshot with new empty session (messages = []) clears previous session messages and subThreads", () => {
+    let state: StoreState = {
+      ...initialStoreState,
+      sessionId: "sess_old",
+      messages: [
+        {
+          id: "old_msg_1",
+          sender: "You",
+          channel: "user",
+          text: "old question in sess_old",
+          timestamp: "10:00:00",
+        },
+      ],
+      subThreads: {
+        tsk_old: [
+          {
+            id: "sub_1",
+            sender: "Worker",
+            text: "worker output in old session",
+            timestamp: "10:00:01",
+          },
+        ],
+      },
+    };
+
+    expect(state.messages.length).toBe(1);
+
+    // Switch to a new empty session
+    const nextState = applySnapshot(state, {
+      sessionId: "sess_new_empty",
+      workspace: "/path/to/repo",
+      seats: [],
+      tasks: [],
+      messages: [],
+      subThreads: {},
+      lastSeq: 0,
+    });
+
+    expect(nextState.sessionId).toBe("sess_new_empty");
+    expect(nextState.messages.length).toBe(0);
+    expect(Object.keys(nextState.subThreads).length).toBe(0);
+  });
 });

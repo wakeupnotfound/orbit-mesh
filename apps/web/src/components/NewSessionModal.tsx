@@ -31,6 +31,15 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // F4-#5: Directory browser state
+  const [isBrowsing, setIsBrowsing] = useState(false);
+  const [browseData, setBrowseData] = useState<{
+    path: string;
+    parent: string | null;
+    dirs: { name: string; path: string }[];
+  } | null>(null);
+  const [isBrowseLoading, setIsBrowseLoading] = useState(false);
+
   useEffect(() => {
     if (isOpen) {
       setTitle("");
@@ -58,6 +67,33 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
+
+  const loadDirectory = async (targetPath?: string) => {
+    setIsBrowseLoading(true);
+    try {
+      const p = targetPath ? `?path=${encodeURIComponent(targetPath)}` : "";
+      const res = await fetch(`/api/fs/dirs${p}`);
+      if (res.ok) {
+        const data = await res.json();
+        setBrowseData(data);
+      }
+    } catch {}
+    setIsBrowseLoading(false);
+  };
+
+  const handleOpenBrowser = () => {
+    const next = !isBrowsing;
+    setIsBrowsing(next);
+    if (next) {
+      loadDirectory(workspace.trim() || undefined);
+    }
+  };
+
+  const handleSelectBrowsedDir = (dirPath: string) => {
+    setWorkspace(dirPath);
+    setIsBrowsing(false);
+    validateWorkspace(dirPath);
+  };
 
   const validateWorkspace = async (targetPath: string) => {
     if (!targetPath.trim()) {
@@ -201,6 +237,18 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
               />
               <button
                 type="button"
+                onClick={handleOpenBrowser}
+                className={`px-3 py-2 rounded-[4px] border text-xs font-mono transition-colors cursor-pointer ${
+                  isBrowsing
+                    ? "bg-[#17191c] text-white border-[#17191c]"
+                    : "bg-[#eceef0] hover:bg-[#e2e4e7] border-[#d8dbdf] text-[#17191c]"
+                }`}
+                title="打开目录浏览选择器"
+              >
+                {isBrowsing ? "收起 ▴" : "浏览 📂"}
+              </button>
+              <button
+                type="button"
                 onClick={() => validateWorkspace(workspace)}
                 disabled={isValidating || !workspace.trim()}
                 className="px-3 py-2 rounded-[4px] bg-[#eceef0] hover:bg-[#e2e4e7] border border-[#d8dbdf] text-xs font-mono text-[#17191c] transition-colors cursor-pointer disabled:opacity-50"
@@ -208,6 +256,80 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                 {isValidating ? "检查中…" : "校验"}
               </button>
             </div>
+
+            {/* F4-#5: Visual Directory Browser Pane */}
+            {isBrowsing && (
+              <div className="mt-2.5 p-3 rounded-[4px] bg-[#f6f7f8] border border-[#d8dbdf] space-y-2 animate-fadeIn">
+                <div className="flex items-center justify-between text-xs font-mono pb-2 border-b border-[#d8dbdf]">
+                  <div className="flex items-center gap-1.5 truncate max-w-[320px]">
+                    <span className="text-[#6b7280]">当前位置:</span>
+                    <span className="font-medium text-[#17191c] truncate" title={browseData?.path}>
+                      {browseData?.path || "加载中…"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {browseData?.parent && (
+                      <button
+                        type="button"
+                        onClick={() => loadDirectory(browseData.parent!)}
+                        className="px-2 py-0.5 rounded bg-white hover:bg-[#e2e4e7] border border-[#d8dbdf] text-[10.5px] cursor-pointer"
+                        title="返回上一级目录"
+                      >
+                        ⬆️ 上一级
+                      </button>
+                    )}
+                    {browseData?.path && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectBrowsedDir(browseData.path)}
+                        className="px-2 py-0.5 rounded bg-[#17191c] hover:bg-[#2a2e33] text-white text-[10.5px] font-medium cursor-pointer"
+                      >
+                        ✓ 选定此目录
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+                  {isBrowseLoading ? (
+                    <div className="py-4 text-center text-xs font-mono text-[#6b7280]">
+                      读取目录列表中…
+                    </div>
+                  ) : browseData?.dirs.length === 0 ? (
+                    <div className="py-4 text-center text-xs font-mono text-[#6b7280]">
+                      此目录下无子文件夹
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {browseData?.dirs.map((dir) => (
+                        <div
+                          key={dir.path}
+                          className="flex items-center justify-between p-1.5 rounded bg-white hover:bg-[#eceef0] border border-[#d8dbdf] text-xs font-mono group"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => loadDirectory(dir.path)}
+                            className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer hover:text-[#0e7569]"
+                            title={dir.path}
+                          >
+                            <span>📁</span>
+                            <span className="truncate">{dir.name}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectBrowsedDir(dir.path)}
+                            className="opacity-0 group-hover:opacity-100 text-[9.5px] text-[#0e7569] font-medium ml-1 cursor-pointer hover:underline"
+                          >
+                            选择
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Validation Feedback */}
             {validationResult && (

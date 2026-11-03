@@ -183,6 +183,7 @@ export const SeatViewSchema = z.object({
   status: SeatStatusSchema,
   label: z.string().optional(),
   model: z.string().optional(),
+  actualModel: z.string().optional(),
   cwd: z.string().optional(),
   agentName: z.string().optional(),
   agentVersion: z.string().optional(),

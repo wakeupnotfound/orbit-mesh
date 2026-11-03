@@ -230,6 +230,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           </button>
 
           <input
+            id="composer-input"
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
@@ -330,6 +331,47 @@ const AttachmentRenderer: React.FC<{ attachments?: Attachment[]; isUser?: boolea
   );
 };
 
+
+const TOOL_NAME_MAP: Record<string, string> = {
+  Terminal: "终端",
+  terminal: "终端",
+  bash: "终端命令",
+  sh: "终端命令",
+  exec: "执行命令",
+  read: "读取文件",
+  write: "写入文件",
+  edit: "编辑文件",
+  grep: "搜索文本",
+  find: "查找文件",
+  "mesh.delegate": "委派子任务",
+  "mesh.status": "查询子任务状态",
+  "mesh.cancel": "取消子任务",
+};
+
+function formatToolName(name: string): string {
+  return TOOL_NAME_MAP[name] || name;
+}
+
+function extractToolSummary(input: unknown): string {
+  if (!input) return "";
+  if (typeof input === "string") {
+    return input.trim().slice(0, 65);
+  }
+  if (typeof input === "object") {
+    const obj = input as Record<string, any>;
+    if (obj.command) return String(obj.command).trim().slice(0, 65);
+    if (obj.goal) return String(obj.goal).trim().slice(0, 65);
+    if (obj.path || obj.file_path) return String(obj.path || obj.file_path).trim().slice(0, 65);
+    const keys = Object.keys(obj);
+    if (keys.length === 0) return "";
+    const firstVal = obj[keys[0]!];
+    if (typeof firstVal === "string") return firstVal.trim().slice(0, 65);
+    return JSON.stringify(obj).slice(0, 65);
+  }
+  return String(input).slice(0, 65);
+}
+
+
 const MessageBubble: React.FC<{
   msg: ChatMessage;
   subThreads?: Record<string, ChatMessage[]>;
@@ -346,20 +388,20 @@ const MessageBubble: React.FC<{
     enabled: isAssistant && (smoothTyping ?? true),
   });
 
-  // User Bubble
+  // F4-#4: User Bubble (SwarmDeck signature deep moss green, softer than pure black)
   if (msg.sender === "You" || msg.channel === "user") {
     return (
       <div className="flex justify-end">
-        <div className="rounded-2xl rounded-tr-sm px-4 py-2.5 bg-[#17191c] text-white leading-relaxed max-w-[72ch] shadow-sm">
+        <div className="rounded-2xl rounded-tr-sm px-4 py-2.5 bg-[#2f3a34] text-[#f3f5f2] leading-relaxed max-w-[72ch] shadow-sm border border-[#3e4c44]/40">
           <div className="flex items-center justify-between gap-3 mb-1">
-            <span className="font-mono text-[10px] text-[#93c5fd] font-bold">
+            <span className="font-mono text-[10px] text-[#86efac] font-bold">
               You
             </span>
-            <span className="font-mono text-[9px] text-[#94a3b8] tabular-nums">
+            <span className="font-mono text-[9px] text-[#cbd5e1] tabular-nums">
               {msg.timestamp}
             </span>
           </div>
-          {msg.text ? <div className="whitespace-pre-wrap text-[13px]">{msg.text}</div> : null}
+          {msg.text ? <div className="whitespace-pre-wrap text-[13px] text-[#f3f5f2]">{msg.text}</div> : null}
           <AttachmentRenderer attachments={msg.attachments} isUser={true} />
         </div>
       </div>
@@ -451,32 +493,49 @@ const MessageBubble: React.FC<{
     );
   }
 
+  // F4-#2 & F4-#3: Tool Call Card (Collapsed single-line chip with translated name, command summary & clean input display)
   if (msg.toolCall) {
     const isOk = msg.toolCall.ok !== false;
+    const displayName = formatToolName(msg.toolCall.name);
+    const summary = extractToolSummary(msg.toolCall.input);
+    const hasInput =
+      msg.toolCall.input !== undefined &&
+      msg.toolCall.input !== null &&
+      (typeof msg.toolCall.input !== "object" || Object.keys(msg.toolCall.input as object).length > 0) &&
+      msg.toolCall.input !== "";
+
     return (
-      <div className="rounded-[6px] border border-[#d8dbdf] bg-[#f6f7f8] text-xs overflow-hidden max-w-[72ch]">
+      <div className="rounded-[6px] border border-[#d8dbdf] bg-[#f6f7f8] text-xs overflow-hidden max-w-[72ch] transition-all hover:border-[#b9bec4]">
         <div
           onClick={() => setToolOpen(!toolOpen)}
-          className="px-3 py-2 flex items-center justify-between cursor-pointer hover:bg-[#eceef0] transition-colors"
+          className="px-3 py-1.5 flex items-center justify-between cursor-pointer hover:bg-[#eceef0] transition-colors gap-2"
         >
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#eceef0] border border-[#b9bec4] text-[#43484f]">
+          <div className="flex items-center gap-2 truncate flex-1 min-w-0">
+            <span className="text-[9.5px] font-mono uppercase px-1.5 py-0.2 rounded bg-[#eceef0] border border-[#b9bec4] text-[#43484f] shrink-0 font-medium">
               TOOL
             </span>
-            <span className="font-mono text-xs text-[#17191c] font-medium">
-              {msg.toolCall.name}
+            <span className="font-mono text-xs text-[#17191c] font-medium shrink-0">
+              {displayName}
             </span>
+            {summary && (
+              <span
+                className="text-[11px] font-mono text-[#6b7280] truncate"
+                title={typeof msg.toolCall.input === "string" ? msg.toolCall.input : JSON.stringify(msg.toolCall.input)}
+              >
+                · {summary}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {msg.toolCall.ok !== undefined && (
               <span
-                className={'text-[10px] font-mono px-1.5 py-0.5 rounded ' + (isOk ? "bg-[#dcfce7] text-[#15803d] border border-[#86efac]" : "bg-[#fee2e2] text-[#b91c1c] border border-[#fca5a5]")}
+                className={'text-[9.5px] font-mono px-1.5 py-0.2 rounded ' + (isOk ? "bg-[#dcfce7] text-[#15803d] border border-[#86efac]" : "bg-[#fee2e2] text-[#b91c1c] border border-[#fca5a5]")}
               >
                 {isOk ? "SUCCESS" : "FAILED"}
               </span>
             )}
             <span className="text-[10px] text-[#6b7280] font-mono">
-              {toolOpen ? "▲" : "▼"}
+              {toolOpen ? "▲" : "▾"}
             </span>
           </div>
         </div>
@@ -484,14 +543,20 @@ const MessageBubble: React.FC<{
         {toolOpen && (
           <div className="p-3 text-[11px] font-mono space-y-2 border-t border-[#d8dbdf] bg-white">
             <div>
-              <span className="text-[#6b7280]">Input:</span>
-              <pre className="text-[#43484f] mt-1 overflow-x-auto bg-[#f6f7f8] p-2 rounded border border-[#d8dbdf]">
-                {JSON.stringify(msg.toolCall.input, null, 2)}
-              </pre>
+              <span className="text-[#6b7280]">入参 (Input):</span>
+              {hasInput ? (
+                <pre className="text-[#43484f] mt-1 overflow-x-auto bg-[#f6f7f8] p-2 rounded border border-[#d8dbdf]">
+                  {typeof msg.toolCall.input === "string"
+                    ? msg.toolCall.input
+                    : JSON.stringify(msg.toolCall.input, null, 2)}
+                </pre>
+              ) : (
+                <span className="text-[#8a909a] italic ml-1.5">无参数</span>
+              )}
             </div>
             {msg.toolCall.output !== undefined && (
               <div>
-                <span className="text-[#6b7280]">Output:</span>
+                <span className="text-[#6b7280]">输出 (Output):</span>
                 <pre
                   className={'mt-1 overflow-x-auto p-2 rounded border ' + (isOk ? "text-[#17191c] bg-[#f6f7f8] border-[#d8dbdf]" : "text-[#b91c1c] bg-[#fef2f2] border-[#fecaca]")}
                 >

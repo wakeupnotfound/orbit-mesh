@@ -274,9 +274,10 @@ describe("AcpEventTranslator", () => {
     const warns = events.filter((e) => e.type === "adapter.warn");
     const deltas = events.filter((e) => e.type === "text.delta");
 
-    expect(warns.length).toBe(1);
-    expect((warns[0] as any).code).toBe("harness.warning");
-    expect((warns[0] as any).message).toContain("Model metadata for gemini-3.8-flash not found");
+    // Emits harness.model_detected to update seat.actualModel, and harness.warning to log non-fatal warning
+    expect(warns.length).toBe(2);
+    expect(warns.some((w: any) => w.code === "harness.model_detected" && w.message === "gemini-3.8-flash")).toBe(true);
+    expect(warns.some((w: any) => w.code === "harness.warning")).toBe(true);
 
     expect(deltas.length).toBe(1);
     expect((deltas[0] as any).text).toBe("Real answer: 47 files");

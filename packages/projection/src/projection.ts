@@ -173,23 +173,32 @@ export function applySnapshot(
   const seatsMap = Object.fromEntries(snapshot.seats.map((s) => [s.seatId, s]));
   const tasksMap = Object.fromEntries(snapshot.tasks.map((t) => [t.taskId, t]));
 
-  // S7: Deduplicate server snapshot messages with local unconfirmed messages
-  let mergedMessages = state.messages;
-  if (snapshot.messages && snapshot.messages.length > 0) {
+  // S7 & F4-#1: Deduplicate server snapshot messages with local unconfirmed messages
+  const isDifferentSession = Boolean(
+    snapshot.sessionId && state.sessionId && snapshot.sessionId !== state.sessionId
+  );
+
+  let mergedMessages: ChatMessage[] = [];
+  if (snapshot.messages !== undefined) {
     const serverMsgs = snapshot.messages;
     const serverClientMsgIds = new Set(
       serverMsgs.map((m) => m.clientMsgId).filter(Boolean)
     );
     const serverIds = new Set(serverMsgs.map((m) => m.id));
 
-    const pendingLocal = state.messages.filter(
-      (m) =>
-        m.channel === "user" &&
-        !serverIds.has(m.id) &&
-        (!m.clientMsgId || !serverClientMsgIds.has(m.clientMsgId))
-    );
+    // Only keep pending local messages if in the same session
+    const pendingLocal = isDifferentSession
+      ? []
+      : state.messages.filter(
+          (m) =>
+            m.channel === "user" &&
+            !serverIds.has(m.id) &&
+            (!m.clientMsgId || !serverClientMsgIds.has(m.clientMsgId))
+        );
 
     mergedMessages = [...serverMsgs, ...pendingLocal];
+  } else {
+    mergedMessages = isDifferentSession ? [] : state.messages;
   }
 
   return {
@@ -199,7 +208,11 @@ export function applySnapshot(
     seats: seatsMap,
     tasks: tasksMap,
     messages: mergedMessages,
-    subThreads: snapshot.subThreads ?? state.subThreads,
+    subThreads: isDifferentSession ? (snapshot.subThreads ?? {}) : (snapshot.subThreads ?? state.subThreads),
+    packets: isDifferentSession ? [] : state.packets,
+    activeApproval: isDifferentSession ? null : state.activeApproval,
+    runSeatMap: isDifferentSession ? {} : state.runSeatMap,
+    runTaskMap: isDifferentSession ? {} : state.runTaskMap,
     lastSeq: snapshot.lastSeq ?? state.lastSeq,
   };
 }
