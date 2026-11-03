@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { SeatView } from "../transport/types.js";
 import type { SessionMeta } from "@orbit/protocol";
+import { HARNESS_ALIASES } from "@orbit/protocol";
 
 interface HarnessRailProps {
   seats: Record<string, SeatView>;
@@ -22,15 +23,7 @@ interface HarnessRailProps {
   availableHarnesses?: string[];
 }
 
-const HARNESS_ALIASES: Record<string, string[]> = {
-  "claude-code": ["claude", "anthropic"],
-  "codex": ["codex", "openai"],
-  "dsh": ["deepseek", "dsh"],
-  "opencode": ["opencode"],
-  "openclaw": ["openclaw"],
-  "hermes": ["hermes"],
-};
-
+// F6-P3-1: alias table moved to @orbit/protocol (shared with server boot logs).
 const HARNESS_CONFIG: Record<
   string,
   { label: string; color: string; badgeBg: string }

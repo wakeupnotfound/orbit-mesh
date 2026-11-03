@@ -19,7 +19,7 @@ import {
   TaskRouter,
   type SeatEntry,
 } from "@orbit/orchestrator";
-import type { HarnessKind } from "@orbit/protocol";
+import { agentNameMatchesHarness, type HarnessKind } from "@orbit/protocol";
 
 import {
   initialStoreState,
@@ -373,7 +373,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       const caps = await adapter.probe();
       probedCaps.set(harnessName, caps);
       availableHarnesses.add(harnessName);
-      if (opts.logger !== false) {
+      if (diagnostics) {
         console.log(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
       }
     } catch (err: any) {
@@ -464,10 +464,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         });
       }
 
-      if (
-        handle.agentInfo?.name &&
-        !handle.agentInfo.name.toLowerCase().includes(seatCfg.harness.toLowerCase())
-      ) {
+      // F6-P3-1: use the shared alias table (same one as the web UI) so "DeepSeek Harness"
+      // matching harness "dsh" is not flagged as a mismatch in logs.
+      if (handle.agentInfo?.name && !agentNameMatchesHarness(handle.agentInfo.name, seatCfg.harness)) {
         if (diagnostics) {
           console.warn(
             `[${seatCfg.harness}] Agent name "${handle.agentInfo.name}" differs from configured harness "${seatCfg.harness}"`

@@ -345,6 +345,29 @@ export const ClientFrameSchema = z.discriminatedUnion("type", [
 export type ClientFrame = z.infer<typeof ClientFrameSchema>;
 
 
+/**
+ * F6-P3-1: 已知 harness 的别名表（小写、子串匹配）。
+ * 服务端启动日志与前端 UI（HarnessRail 的 mismatch 检测）共用这一份，
+ * 避免"界面说正常、日志说可疑"的两处逻辑漂移。
+ */
+export const HARNESS_ALIASES: Record<string, string[]> = {
+  "claude-code": ["claude", "anthropic"],
+  codex: ["codex", "openai"],
+  dsh: ["deepseek", "dsh"],
+  opencode: ["opencode"],
+  openclaw: ["openclaw"],
+  hermes: ["hermes"],
+};
+
+/** 子串匹配 agentName 是否属于该 harness（或任一已知 harness）。 */
+export function agentNameMatchesHarness(agentName: string, harness: string): boolean {
+  const norm = agentName.toLowerCase();
+  const own = HARNESS_ALIASES[harness] || [harness.toLowerCase()];
+  if (own.some((a) => norm.includes(a))) return true;
+  // Explicitly belongs to another known harness → treated as mismatch by callers.
+  return false;
+}
+
 export const RunStatusToSeatStatus: Record<RunStatus, SeatStatus> = {
   ok: "idle",
   failed: "error",
