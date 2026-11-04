@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import type { SeatView } from "../transport/types.js";
 import type { SessionMeta } from "@orbit/protocol";
 import { HARNESS_ALIASES } from "@orbit/protocol";
+import { X, Folder, CircleAlert, Ellipsis, Crown, Zap, Settings } from "lucide-react";
+import { Icon, HarnessBadge } from "./Icon.js";
 
 interface HarnessRailProps {
   seats: Record<string, SeatView>;
@@ -229,7 +231,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                           className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-[#6b7280] hover:text-[#b91c1c] text-[10px] transition-opacity cursor-pointer"
                           title="归档此会话"
                         >
-                          ✕
+                          <Icon icon={X} size={12} />
                         </button>
                       )}
                     </div>
@@ -237,7 +239,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
 
                   <div className="flex items-center justify-between text-[9.5px] font-mono text-[#6b7280]">
                     <span className="truncate max-w-[130px]" title={sess.workspace}>
-                      📁 {sess.workspace.split("/").pop() || sess.workspace}
+                      <Icon icon={Folder} size={10} className="inline mr-1" />{sess.workspace.split("/").pop() || sess.workspace}
                     </span>
                     <span>{sess.messageCount !== undefined && sess.messageCount !== null ? `${sess.messageCount} 轮对话` : "— 轮对话"}</span>
                   </div>
@@ -429,7 +431,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                       }`}
                       title={isLead ? "主 Agent (Leader)" : "工作 Agent (Worker)"}
                     >
-                      <span className="text-[11px]">{isLead ? "👑" : "🤖"}</span>
+                      <HarnessBadge harness={seat.harness} lead={isLead} color={config.color} size={24} />
                     </div>
 
                     <span className="text-[10.5px] font-mono font-medium px-1.5 py-0.2 rounded border border-[#d8dbdf] bg-white text-[#43484f]">
@@ -441,7 +443,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                         className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[#fef3c7] text-[#b45309] border border-[#fde68a]"
                         title={`实际 Agent 为 ${seat.agentName}，与配置的 harness "${seat.harness}" 不符`}
                       >
-                        ⚠️ 配置不符
+                        <><Icon icon={CircleAlert} size={10} className="inline mr-0.5" />配置不符</>
                       </span>
                     )}
                   </div>
@@ -460,7 +462,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                       className="p-1 rounded text-[#6b7280] hover:text-[#17191c] hover:bg-[#e2e8f0] transition-colors cursor-pointer text-xs"
                       title="席位操作"
                     >
-                      ⋯
+                      <Icon icon={Ellipsis} size={14} />
                     </button>
 
                     {/* Dropdown Menu */}
@@ -474,7 +476,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                             }}
                             className="w-full text-left px-3 py-1.5 text-[#0e7569] hover:bg-[#f2f3f4] flex items-center gap-1.5 cursor-pointer"
                           >
-                            <span>👑</span> 设为 Lead
+                            <Icon icon={Crown} size={12} /> 设为 Lead
                           </button>
                         ) : (
                           <button
@@ -519,7 +521,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                         className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-white border border-[#0e7569] text-[#0e7569] inline-flex items-center gap-1"
                         title={`实际运行模型: ${seat.actualModel}（来自运行时上报）`}
                       >
-                        <span className="text-[8px] text-[#0e7569]">⚡</span>
+                        <Icon icon={Zap} size={9} className="text-[#0e7569]" />
                         {seat.actualModel} (实际)
                       </span>
                     ) : (
@@ -527,7 +529,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                         className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-[#f6f7f8] border border-[#d8dbdf] text-[#6b7280] inline-flex items-center gap-1"
                         title={`配置模型: ${seat.model}（来自 Orbit 静态配置，不代表 harness 实际运行时模型）`}
                       >
-                        <span className="text-[8px] text-[#6b7280]">⚙</span>
+                        <Icon icon={Settings} size={9} className="text-[#6b7280]" />
                         {seat.model} (配置)
                       </span>
                     )}
@@ -561,7 +563,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
                     </div>
                     {isNearCapacity && (
                       <div className="mt-1 text-[8.5px] font-mono text-[#b45309]">
-                        ⚠️ 上下文快满了，建议新建会话
+                        <><Icon icon={CircleAlert} size={10} className="inline mr-0.5" />上下文快满了</>，建议新建会话
                       </div>
                     )}
                   </div>

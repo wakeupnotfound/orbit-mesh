@@ -7,6 +7,8 @@ import { PacketLayer } from "./components/PacketLayer.js";
 import { SettingsDrawer } from "./components/SettingsDrawer.js";
 import { NewSessionModal } from "./components/NewSessionModal.js";
 import type { SessionMeta } from "@orbit/protocol";
+import { Folder, ChevronDown, Settings, CircleAlert } from "lucide-react";
+import { Icon } from "./components/Icon.js";
 import {
   initialStoreState,
   reduceAction,
@@ -361,9 +363,9 @@ export const App: React.FC = () => {
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#f2f3f4] hover:bg-[#eceef0] border border-[#d8dbdf] text-xs font-mono text-[#43484f] hover:text-[#17191c] cursor-pointer transition-colors max-w-[240px] truncate"
             title={`当前工作区: ${currentWorkspace || "未配置"}\n点击新建会话或更换工作区`}
           >
-            <span className="text-[11px]">📁</span>
+            <Icon icon={Folder} size={12} />
             <span className="truncate">{currentWorkspace ? currentWorkspace.split("/").pop() || currentWorkspace : "workspace"}</span>
-            <span className="text-[9px] text-[#6b7280]">▾</span>
+            <Icon icon={ChevronDown} size={10} className="text-[#6b7280]" />
           </div>
 
           {/* S1-6: Hidden Demo Controls (only visible when ?demo=1) */}
@@ -435,7 +437,7 @@ export const App: React.FC = () => {
             className="p-1.5 rounded-[4px] hover:bg-[#f2f3f4] text-[#43484f] hover:text-[#17191c] border border-transparent hover:border-[#d8dbdf] transition-all cursor-pointer text-sm"
             title="Harness 设置与版本同步"
           >
-            ⚙
+            <Icon icon={Settings} size={16} />
           </button>
         </div>
       </header>
@@ -444,7 +446,7 @@ export const App: React.FC = () => {
       {authExpired && (
         <div className="bg-[#EF4444]/20 border-b border-[#EF4444]/40 px-6 py-2 text-xs font-mono text-[#FCA5A5] flex items-center justify-between z-50">
           <span className="flex items-center gap-2">
-            <span>⚠️</span> 连接已失效（Token 过期或未授权），请刷新页面重新获取连接
+            <Icon icon={CircleAlert} size={12} className="inline mr-1" />连接已失效（Token 过期或未授权），请刷新页面重新获取连接
           </span>
           <button
             onClick={() => window.location.reload()}

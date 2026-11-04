@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { X, Folder, FolderOpen, ChevronUp, ArrowUp, Check, CircleCheck } from "lucide-react";
+import { Icon } from "./Icon.js";
 import type { SessionMeta } from "@orbit/protocol";
 
 interface NewSessionModalProps {
@@ -188,7 +190,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
             onClick={onClose}
             className="p-1 rounded text-[#6b7280] hover:text-[#17191c] hover:bg-[#eceef0] transition-colors cursor-pointer text-sm"
           >
-            ✕
+            <Icon icon={X} size={13} />
           </button>
         </div>
 
@@ -245,7 +247,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                 }`}
                 title="打开目录浏览选择器"
               >
-                {isBrowsing ? "收起 ▴" : "浏览 📂"}
+                {isBrowsing ? <><Icon icon={ChevronUp} size={11} className="inline mr-1" />收起</> : <><Icon icon={FolderOpen} size={11} className="inline mr-1" />浏览</>}
               </button>
               <button
                 type="button"
@@ -276,7 +278,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                         className="px-2 py-0.5 rounded bg-white hover:bg-[#e2e4e7] border border-[#d8dbdf] text-[10.5px] cursor-pointer"
                         title="返回上一级目录"
                       >
-                        ⬆️ 上一级
+                        <Icon icon={ArrowUp} size={10} className="inline mr-1" />上一级
                       </button>
                     )}
                     {browseData?.path && (
@@ -285,7 +287,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                         onClick={() => handleSelectBrowsedDir(browseData.path)}
                         className="px-2 py-0.5 rounded bg-[#17191c] hover:bg-[#2a2e33] text-white text-[10.5px] font-medium cursor-pointer"
                       >
-                        ✓ 选定此目录
+                        <Icon icon={Check} size={10} className="inline mr-1" />选定此目录
                       </button>
                     )}
                   </div>
@@ -313,7 +315,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                             className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer hover:text-[#0e7569]"
                             title={dir.path}
                           >
-                            <span>📁</span>
+                            <Icon icon={Folder} size={12} className="text-[#b45309]" />
                             <span className="truncate">{dir.name}</span>
                           </button>
                           <button
@@ -336,7 +338,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
               <div className="mt-2 flex items-center gap-2 text-xs font-mono">
                 {validationResult.ok ? (
                   <span className="text-[#15803d] flex items-center gap-1.5 bg-[#dcfce7] px-2 py-0.5 rounded border border-[#bbf7d0]">
-                    <span>✓ 目录有效</span>
+                    <span className="inline-flex items-center gap-1"><Icon icon={CircleCheck} size={11} />目录有效</span>
                     {validationResult.isGitRepo && (
                       <span className="text-[10px] bg-white px-1.5 py-0.2 rounded border border-[#86efac] text-[#0e7569]">
                         Git 仓库
@@ -369,7 +371,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                       className="px-2 py-0.5 text-[10px] font-mono rounded bg-[#f2f3f4] hover:bg-[#e2e4e7] border border-[#d8dbdf] text-[#43484f] max-w-[200px] truncate cursor-pointer"
                       title={p}
                     >
-                      📁 {p.split("/").pop() || p}
+                      <Icon icon={Folder} size={10} className="inline mr-1" />{p.split("/").pop() || p}
                     </button>
                   ))}
                 </div>

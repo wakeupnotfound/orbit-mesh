@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { X, Paperclip, Settings, CheckCircle2, TriangleAlert, ChevronUp, ChevronDown, Loader2 } from "lucide-react";
+import { Icon } from "./Icon.js";
 import type { Attachment } from "@orbit/protocol";
 import type { ChatMessage } from "../state/reduce.js";
 import { useTypewriter } from "./useTypewriter.js";
@@ -203,7 +205,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   className="text-[#b91c1c] hover:text-[#dc2626] ml-1 cursor-pointer font-bold"
                   title="移除此附件"
                 >
-                  ✕
+                  <Icon icon={X} size={12} />
                 </button>
               </div>
             ))}
@@ -226,7 +228,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             className="p-2 rounded-[4px] bg-[#f2f3f4] hover:bg-[#e2e4e7] border border-[#d8dbdf] text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer text-sm disabled:opacity-50"
             title="添加附件或图片 (支持粘贴和拖拽)"
           >
-            📎
+            <Icon icon={Paperclip} size={15} />
           </button>
 
           <input
@@ -419,7 +421,7 @@ const MessageBubble: React.FC<{
       <div className="rounded-[6px] border border-[#b9bec4] bg-white p-4 text-xs max-w-[72ch] shadow-sm transition-all hover:border-[#17191c]">
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2">
-            <span className="text-base">{isRunning ? "⚙️" : isDone ? "✅" : "⚠️"}</span>
+            <span className="text-base">{isRunning ? <Icon icon={Loader2} size={15} className="animate-spin" /> : isDone ? <Icon icon={CheckCircle2} size={15} className="text-[#15803d]" /> : <Icon icon={TriangleAlert} size={15} className="text-[#b45309]" />}</span>
             <span className="font-semibold text-xs text-[#17191c]">
               已派活给 <span className="font-mono text-[#0e7569]">{msg.delegation.toSeatId.split("/").pop()}</span>
             </span>
@@ -535,7 +537,7 @@ const MessageBubble: React.FC<{
               </span>
             )}
             <span className="text-[10px] text-[#6b7280] font-mono">
-              {toolOpen ? "▲" : "▾"}
+              {toolOpen ? <Icon icon={ChevronUp} size={11} /> : <Icon icon={ChevronDown} size={11} />}
             </span>
           </div>
         </div>
@@ -577,7 +579,7 @@ const MessageBubble: React.FC<{
       <div className="rounded-[6px] p-3.5 bg-[#fffbeb] border border-[#fde68a] text-xs max-w-[72ch] shadow-sm">
         <div className="flex items-center justify-between gap-2 mb-1.5">
           <span className="font-mono text-[10px] text-[#b45309] font-bold uppercase flex items-center gap-1.5">
-            <span>⚠️</span> 审批请求 ({msg.approval.approvalId})
+            <Icon icon={TriangleAlert} size={12} /> 审批请求 ({msg.approval.approvalId})
           </span>
           <span className="font-mono text-[10px] text-[#6b7280] tabular-nums">
             {msg.timestamp}

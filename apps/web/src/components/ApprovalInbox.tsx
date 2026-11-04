@@ -1,4 +1,6 @@
 import React, { useEffect } from "react";
+import { TriangleAlert } from "lucide-react";
+import { Icon } from "./Icon.js";
 
 interface ApprovalInboxProps {
   approval: {
@@ -38,7 +40,7 @@ export const ApprovalInbox: React.FC<ApprovalInboxProps> = ({
       >
         <div className="flex items-center justify-between border-b border-[#d8dbdf] pb-3">
           <div className="flex items-center gap-2">
-            <span className="text-xl">⚠️</span>
+            <span className="text-[#b45309]"><Icon icon={TriangleAlert} size={20} /></span>
             <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#b45309]">
               Human In The Loop 授权审批
             </span>

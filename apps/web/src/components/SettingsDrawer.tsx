@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import { Icon } from "./Icon.js";
 import type { SeatView } from "../transport/types.js";
 
 export interface HarnessView {
@@ -127,7 +129,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               className="p-1 rounded text-[#6b7280] hover:text-[#17191c] hover:bg-[#eceef0] transition-colors cursor-pointer text-sm"
               title="关闭 (Esc)"
             >
-              ✕
+              <Icon icon={X} size={14} />
             </button>
           </div>
         </div>
