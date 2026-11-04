@@ -222,9 +222,18 @@ fn main() {
                             // edge-to-edge underneath them, so the header becomes the window chrome.
                             #[cfg(target_os = "macos")]
                             {
+                                // The web header is 56px tall (h-14), so its visual centre is y=28.
+                                // macOS buttons are 12px tall: to sit on the same line as the brand,
+                                // their top-left must be y = 28 - 6 = 22.
+                                const TRAFFIC_LIGHT_X: f64 = 20.0;
+                                const TRAFFIC_LIGHT_Y: f64 = 22.0;
                                 builder = builder
                                     .hidden_title(true)
-                                    .title_bar_style(tauri::TitleBarStyle::Overlay);
+                                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                                    .traffic_light_position(tauri::LogicalPosition::new(
+                                        TRAFFIC_LIGHT_X,
+                                        TRAFFIC_LIGHT_Y,
+                                    ));
                             }
                             let window_res = builder.build();
 
