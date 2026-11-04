@@ -211,12 +211,22 @@ fn main() {
                     // 5. Build main window or error window (P1: exclusive 'main' label)
                     if let Some(url_str) = target_url {
                         if let Ok(parsed_url) = url_str.parse() {
-                            let window_res = WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(parsed_url))
+                            #[allow(unused_mut)]
+                            let mut builder = WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(parsed_url))
                                 .title("Orbit Mesh")
                                 .inner_size(1280.0, 840.0)
                                 .min_inner_size(960.0, 640.0)
-                                .center()
-                                .build();
+                                .center();
+                            // F7: merge the native title bar into the app header.
+                            // Overlay keeps the traffic lights native but lets the webview paint
+                            // edge-to-edge underneath them, so the header becomes the window chrome.
+                            #[cfg(target_os = "macos")]
+                            {
+                                builder = builder
+                                    .hidden_title(true)
+                                    .title_bar_style(tauri::TitleBarStyle::Overlay);
+                            }
+                            let window_res = builder.build();
 
                             if let Ok(win) = window_res {
                                 // P2: Close window on macOS closes entire application; kill sidecar immediately

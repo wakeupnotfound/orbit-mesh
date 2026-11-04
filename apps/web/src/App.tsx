@@ -18,6 +18,11 @@ import { FakeTransport, type SceneName } from "./transport/fake.js";
 import { WsTransport } from "./transport/ws.js";
 import type { ServerFrame, Transport } from "./transport/types.js";
 
+// F7: on macOS the native title bar is hidden (Overlay), so the app header doubles as
+// window chrome — it needs a traffic-light inset and a drag region.
+const IS_TAURI =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 export const App: React.FC = () => {
   // Query parameters
   const queryParams = new URLSearchParams(
@@ -342,9 +347,12 @@ export const App: React.FC = () => {
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#fafafa] text-[#17191c]">
       {/* Top Console Bar (S1-4: Cleaned to Brand, Workspace, Seq, and Settings Gear) */}
-      <header className="h-14 border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex items-center justify-between shrink-0 select-none z-30">
+      <header
+        className="h-14 border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex items-center justify-between shrink-0 select-none z-30"
+        style={IS_TAURI ? { paddingLeft: 86 } : undefined}
+      >
         {/* Brand & Workspace */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4" data-tauri-drag-region>
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
             <span className="font-bold tracking-wider text-xs font-mono text-[#17191c]">
@@ -421,6 +429,9 @@ export const App: React.FC = () => {
               </button>
             </div>
           )}
+
+          {/* F7: draggable strip — the native title bar is hidden, so the header must move the window */}
+          <div data-tauri-drag-region className="flex-1 h-full min-w-4" />
 
           <div className="flex items-center gap-2 font-mono text-xs">
             <span className="text-[#6b7280]">seq:</span>
