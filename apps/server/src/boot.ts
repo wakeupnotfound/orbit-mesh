@@ -374,7 +374,10 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       probedCaps.set(harnessName, caps);
       availableHarnesses.add(harnessName);
       if (diagnostics) {
-        console.log(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
+        // F6-P3-2 regression fix: diagnostics gate means sidecar mode reaches this line,
+        // so the exit MUST be stderr (console.warn). console.log here polluted the
+        // ready-json stdout channel (caught in P3 review with 3 probed harnesses).
+        console.warn(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
       }
     } catch (err: any) {
       if (diagnostics) {
