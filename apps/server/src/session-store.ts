@@ -44,14 +44,34 @@ export class SessionStore {
       }
     }
 
-    // F7: prefer the most recently active session's workspace over the process cwd,
-    // so a desktop app launched from /Applications (cwd=/) does not default to "/".
+    // F7: a workspace is only trustworthy if it still exists and is not the app's own
+    // install/dev directory (desktop sidecar used to default to process.cwd(), which is
+    // ".../src-tauri" in dev and ".../Orbit Mesh.app/..." when launched from Finder).
+    const cwd = process.cwd();
+    const looksLikeAppDir = cwd.endsWith("src-tauri") || cwd.includes(".app/Contents");
+    const isBogusWorkspace = (ws?: string): boolean => {
+      if (!ws || !ws.startsWith("/")) return true;
+      if (!fs.existsSync(ws)) return true;
+      return looksLikeAppDir && path.resolve(ws) === path.resolve(cwd);
+    };
+
+    // pick the most recent *trustworthy* workspace as the default
     if (!this.explicitDefaultWorkspace) {
       const mostRecent = Array.from(this.sessions.values())
-        .filter((s) => !s.archived && typeof s.workspace === "string" && s.workspace.startsWith("/"))
+        .filter((s) => !s.archived && !isBogusWorkspace(s.workspace))
         .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
       if (mostRecent?.workspace) this.defaultWorkspace = mostRecent.workspace;
     }
+
+    // F7: migrate sessions recorded with the bogus default (one-time, persisted)
+    let migrated = false;
+    for (const s of this.sessions.values()) {
+      if (isBogusWorkspace(s.workspace)) {
+        s.workspace = this.defaultWorkspace;
+        migrated = true;
+      }
+    }
+    if (migrated) this.save();
 
     // S2-1: Ensure at least default legacy session exists
     if (!this.sessions.has("sess_legacy")) {
