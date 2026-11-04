@@ -193,7 +193,9 @@ export function setupHttpRoutes(
       inheritedSessionId?: string;
     };
 
-    const targetWorkspace = body?.workspace ? path.resolve(body.workspace) : process.cwd();
+    const targetWorkspace = body?.workspace
+      ? path.resolve(body.workspace)
+      : ctx.sessionStore.defaultWorkspace;
 
     // S2-14: Conflict rule: If any task is running, forbid changing workspace or resetting
     const runningTasks = ctx.dispatcher.listTasks().filter((t) => t.state === "running");

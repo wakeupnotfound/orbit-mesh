@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { SessionMeta } from "@orbit/protocol";
@@ -12,13 +13,16 @@ export interface SessionStoreOptions {
 export class SessionStore {
   readonly orbitHome: string;
   readonly filePath: string;
-  readonly defaultWorkspace: string;
+  /** F7: last-used workspace, falling back to the user's home dir (never the process cwd). */
+  defaultWorkspace: string;
+  private explicitDefaultWorkspace?: string;
   private sessions = new Map<string, SessionMeta>();
 
   constructor(opts: SessionStoreOptions) {
     this.orbitHome = path.resolve(opts.orbitHome);
     this.filePath = path.join(this.orbitHome, "sessions.json");
-    this.defaultWorkspace = opts.defaultWorkspace ? path.resolve(opts.defaultWorkspace) : process.cwd();
+    this.explicitDefaultWorkspace = opts.defaultWorkspace ? path.resolve(opts.defaultWorkspace) : undefined;
+    this.defaultWorkspace = this.explicitDefaultWorkspace ?? os.homedir();
   }
 
   init(): void {
@@ -38,6 +42,15 @@ export class SessionStore {
       } catch (err: any) {
         console.warn(`[sessions] Failed to parse sessions.json: ${err.message}; starting fresh`);
       }
+    }
+
+    // F7: prefer the most recently active session's workspace over the process cwd,
+    // so a desktop app launched from /Applications (cwd=/) does not default to "/".
+    if (!this.explicitDefaultWorkspace) {
+      const mostRecent = Array.from(this.sessions.values())
+        .filter((s) => !s.archived && typeof s.workspace === "string" && s.workspace.startsWith("/"))
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+      if (mostRecent?.workspace) this.defaultWorkspace = mostRecent.workspace;
     }
 
     // S2-1: Ensure at least default legacy session exists

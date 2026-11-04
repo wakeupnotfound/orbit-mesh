@@ -150,7 +150,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   // S2: Initialize SessionStore and AttachmentStore
   const sessionStore = new SessionStore({
     orbitHome: resolvedHome,
-    defaultWorkspace: config.seats[0]?.cwd || process.cwd(),
+    // F7: do NOT seed from seat cwd / process.cwd(); SessionStore falls back to the
+    // last used workspace, then to $HOME.
+    defaultWorkspace: undefined,
     logger: opts.logger !== false,
   });
   sessionStore.init();
@@ -171,7 +173,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       proj = {
         ...initialStoreState,
         sessionId: sid,
-        workspace: sess?.workspace || process.cwd(),
+        workspace: sess?.workspace || sessionStore.defaultWorkspace,
         seats: Object.fromEntries(registry.list().map((s) => [s.seatId, toSeatView(s)])),
       };
       sessionProjections.set(sid, proj);
@@ -225,7 +227,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       proj = {
         ...initialStoreState,
         sessionId: sid,
-        workspace: sess?.workspace || process.cwd(),
+        workspace: sess?.workspace || sessionStore.defaultWorkspace,
         seats: Object.fromEntries(registry.list().map((s) => [s.seatId, toSeatView(s)])),
       };
     }
