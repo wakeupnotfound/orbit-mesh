@@ -1,4 +1,6 @@
 import React from "react";
+import { GitFork } from "lucide-react";
+import { Icon } from "./Icon.js";
 import type { TaskView } from "../transport/types.js";
 
 interface TaskGraphProps {
@@ -57,8 +59,8 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({
   return (
     <aside className="w-full lg:w-[320px] shrink-0 border-l border-[#d8dbdf] bg-[#f2f3f4] flex flex-col h-full overflow-y-auto select-none">
       <div className="p-4 border-b border-[#d8dbdf] flex items-center justify-between bg-[#f2f3f4]">
-        <div className="flex items-center gap-2.5">
-          <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
+        <div className="flex items-center gap-2">
+          <Icon icon={GitFork} size={12} className="text-[#17191c]" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[#17191c] font-mono">
             03 TASKS
           </h2>

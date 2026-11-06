@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { X, SlidersHorizontal } from "lucide-react";
 import { Icon } from "./Icon.js";
 import type { SeatView } from "../transport/types.js";
 
@@ -106,8 +106,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       <div className="relative w-full max-w-md bg-white border-l border-[#d8dbdf] shadow-2xl flex flex-col h-full z-10 animate-slideLeft">
         {/* Header */}
         <div className="p-4 border-b border-[#d8dbdf] flex items-center justify-between shrink-0 bg-[#f6f7f8]">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
+          <div className="flex items-center gap-2">
+            <Icon icon={SlidersHorizontal} size={13} className="text-[#17191c]" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[#17191c] font-mono">
               设置 · HARNESS
             </h2>

@@ -7,7 +7,7 @@ import { PacketLayer } from "./components/PacketLayer.js";
 import { SettingsDrawer } from "./components/SettingsDrawer.js";
 import { NewSessionModal } from "./components/NewSessionModal.js";
 import type { SessionMeta } from "@orbit/protocol";
-import { Folder, ChevronDown, Settings, CircleAlert } from "lucide-react";
+import { Folder, ChevronDown, Settings, CircleAlert, Send } from "lucide-react";
 import { Icon } from "./components/Icon.js";
 import {
   initialStoreState,
@@ -356,8 +356,8 @@ export const App: React.FC = () => {
       >
         {/* Brand & Workspace */}
         <div className={`flex items-center gap-4 ${IS_TAURI ? "h-[20px]" : ""}`} data-tauri-drag-region>
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
+          <div className="flex items-center gap-2">
+            <Icon icon={Send} size={13} className="text-[#17191c]" />
             <span className="font-bold tracking-wider text-xs font-mono text-[#17191c]">
               SWARMDECK · MESH
             </span>

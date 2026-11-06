@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { X, Folder, FolderOpen, ChevronUp, ArrowUp, Check, CircleCheck } from "lucide-react";
+import { X, Folder, FolderOpen, ChevronUp, ArrowUp, Check, CircleCheck, MessageSquarePlus } from "lucide-react";
 import { Icon } from "./Icon.js";
 import type { SessionMeta } from "@orbit/protocol";
 
@@ -180,8 +180,8 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
       <div className="relative w-full max-w-lg bg-white border border-[#17191c] rounded-[6px] shadow-2xl p-6 z-10 animate-scaleUp text-[#17191c]">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-[#d8dbdf] mb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
+          <div className="flex items-center gap-2">
+            <Icon icon={MessageSquarePlus} size={14} className="text-[#17191c]" />
             <h2 className="text-sm font-semibold uppercase tracking-wider font-mono text-[#17191c]">
               新建会话与工作区
             </h2>

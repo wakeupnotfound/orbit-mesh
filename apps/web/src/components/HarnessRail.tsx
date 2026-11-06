@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import type { SeatView } from "../transport/types.js";
 import type { SessionMeta } from "@orbit/protocol";
 import { HARNESS_ALIASES } from "@orbit/protocol";
-import { X, Folder, CircleAlert, Ellipsis, Crown, Zap, Settings } from "lucide-react";
+import { X, Folder, CircleAlert, Ellipsis, Crown, Zap, Settings, MessageSquare, Bot } from "lucide-react";
 import { Icon, HarnessBadge } from "./Icon.js";
 
 interface HarnessRailProps {
@@ -154,7 +154,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
       <div className="border-b border-[#d8dbdf] bg-[#f2f3f4] flex flex-col max-h-[38%] shrink-0">
         <div className="p-3 border-b border-[#d8dbdf] flex items-center justify-between shrink-0 bg-[#f2f3f4]">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 bg-[#17191c] inline-block" />
+            <Icon icon={MessageSquare} size={12} className="text-[#17191c]" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[#17191c] font-mono">
               01 会话
             </h2>
@@ -253,7 +253,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({
       {/* 02 SEATS Header */}
       <div className="p-3 border-b border-[#d8dbdf] flex items-center justify-between shrink-0 bg-[#f2f3f4]">
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 bg-[#17191c] inline-block" />
+          <Icon icon={Bot} size={12} className="text-[#17191c]" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[#17191c] font-mono">
             02 席位 (SEATS)
           </h2>
