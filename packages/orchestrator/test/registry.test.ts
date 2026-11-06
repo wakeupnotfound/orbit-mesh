@@ -125,5 +125,22 @@ describe("SeatRegistry (B1-2)", () => {
     await registry.resetAllSeats({ cwd: "/workspace/v2" });
     expect(entry.cwd).toBe("/workspace/v2");
     expect(seatHandle.spec.cwd).toBe("/workspace/v2");
+
+    // S2-11 resilience: resetAllSeats does not throw when an offline or uninitialized seat is present
+    const offlineEntry: SeatEntry = {
+      seatId: "agent://claude-code/lead",
+      harness: "claude-code",
+      role: "lead",
+      adapterId: "fake",
+      handle: { spec: { seatId: "agent://claude-code/lead", harness: "claude-code", cwd: "/old/dir", role: "lead" }, handleId: "agent://claude-code/lead" },
+      status: "offline",
+      cwd: "/old/dir",
+      lastSeenAt: new Date().toISOString(),
+    };
+    registry.addSeat(offlineEntry);
+
+    await registry.resetAllSeats({ cwd: "/workspace/v3" });
+    expect(entry.cwd).toBe("/workspace/v3");
+    expect(offlineEntry.cwd).toBe("/workspace/v3");
   });
 });

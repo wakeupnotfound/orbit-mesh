@@ -215,10 +215,14 @@ export function setupHttpRoutes(
     });
 
     // S2-11: 1:1 mapping (Strategy A) resets harness sessions unless inheritMemory is true
-    if (!body?.inheritMemory) {
-      await ctx.registry.resetAllSeats({ cwd: targetWorkspace });
-    } else if (body?.workspace) {
-      await ctx.registry.resetAllSeats({ cwd: targetWorkspace });
+    try {
+      if (!body?.inheritMemory) {
+        await ctx.registry.resetAllSeats({ cwd: targetWorkspace });
+      } else if (body?.workspace) {
+        await ctx.registry.resetAllSeats({ cwd: targetWorkspace });
+      }
+    } catch (err: any) {
+      console.warn(`[sessions] Warning: Failed to reset seats during session creation: ${err.message}`);
     }
 
     reply.status(201).send(newSession);

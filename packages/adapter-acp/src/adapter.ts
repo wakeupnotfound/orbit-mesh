@@ -376,7 +376,10 @@ export class AcpAdapter implements AgentAdapter {
   async resetHarnessSession(seatHandle: SeatHandle, opts?: { cwd?: string }): Promise<void> {
     const seat = this.seats.get(seatHandle.spec.seatId);
     if (!seat || seat.isDisposed) {
-      throw new SeatDisposedError(`Seat ${seatHandle.spec.seatId} is disposed`);
+      if (opts?.cwd) {
+        seatHandle.spec.cwd = opts.cwd;
+      }
+      return;
     }
 
     if (seat.status === "working" || seat.currentRun !== null) {

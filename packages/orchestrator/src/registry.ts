@@ -126,27 +126,37 @@ export class SeatRegistry {
     if (!seat) {
       throw new UnknownSeatError(`Seat ${seatId} is not registered`, seatId);
     }
-    const adapter = this.adapters.get(seat.adapterId);
-    if (adapter?.resetHarnessSession) {
-      await adapter.resetHarnessSession(seat.handle, opts);
-    }
     if (opts?.cwd) {
       seat.cwd = opts.cwd;
+    }
+    // Only attempt harness reset if seat is online/idle
+    if (seat.status !== "offline") {
+      const adapter = this.adapters.get(seat.adapterId);
+      if (adapter?.resetHarnessSession) {
+        await adapter.resetHarnessSession(seat.handle, opts);
+      }
     }
     this.onSeatChange?.(seat);
   }
 
   /**
-   * S2-10: Reset all registered seats' harness sessions and optionally update working directory
+   * S2-10: Reset all registered seats' harness sessions and optionally update working directory.
+   * Resilient: a failure on an offline or degraded seat does not abort remaining seats or crash the caller.
    */
   async resetAllSeats(opts?: { cwd?: string }): Promise<void> {
     for (const seat of this.seats.values()) {
-      const adapter = this.adapters.get(seat.adapterId);
-      if (adapter?.resetHarnessSession) {
-        await adapter.resetHarnessSession(seat.handle, opts);
-      }
       if (opts?.cwd) {
         seat.cwd = opts.cwd;
+      }
+      if (seat.status !== "offline") {
+        const adapter = this.adapters.get(seat.adapterId);
+        if (adapter?.resetHarnessSession) {
+          try {
+            await adapter.resetHarnessSession(seat.handle, opts);
+          } catch (err: any) {
+            console.warn(`[registry] Warning: Failed to reset harness session for ${seat.seatId}: ${err.message}`);
+          }
+        }
       }
       this.onSeatChange?.(seat);
     }
