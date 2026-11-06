@@ -348,8 +348,11 @@ export const App: React.FC = () => {
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#fafafa] text-[#17191c]">
       {/* Top Console Bar (S1-4: Cleaned to Brand, Workspace, Seq, and Settings Gear) */}
       <header
-        className="h-14 border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex items-center justify-between shrink-0 select-none z-30"
-        style={IS_TAURI ? { paddingLeft: 86 } : undefined}
+        data-tauri-drag-region
+        className={`border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex items-center justify-between shrink-0 select-none z-30 ${
+          IS_TAURI ? "h-[38px]" : "h-12"
+        }`}
+        style={IS_TAURI ? { paddingLeft: 98 } : undefined}
       >
         {/* Brand & Workspace */}
         <div className="flex items-center gap-4" data-tauri-drag-region>
@@ -368,7 +371,7 @@ export const App: React.FC = () => {
           {/* S2-13: Current Workspace Display */}
           <div
             onClick={() => setIsNewSessionModalOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#f2f3f4] hover:bg-[#eceef0] border border-[#d8dbdf] text-xs font-mono text-[#43484f] hover:text-[#17191c] cursor-pointer transition-colors max-w-[240px] truncate"
+            className={`flex items-center gap-1.5 px-2.5 ${IS_TAURI ? "py-0.5" : "py-1"} rounded-[4px] bg-[#f2f3f4] hover:bg-[#eceef0] border border-[#d8dbdf] text-xs font-mono text-[#43484f] hover:text-[#17191c] cursor-pointer transition-colors max-w-[240px] truncate`}
             title={`当前工作区: ${currentWorkspace || "未配置"}\n点击新建会话或更换工作区`}
           >
             <Icon icon={Folder} size={12} />
@@ -445,7 +448,7 @@ export const App: React.FC = () => {
           {/* S1-4: Settings Gear Button */}
           <button
             onClick={() => setIsSettingsOpen(true)}
-            className="p-1.5 rounded-[4px] hover:bg-[#f2f3f4] text-[#43484f] hover:text-[#17191c] border border-transparent hover:border-[#d8dbdf] transition-all cursor-pointer text-sm"
+            className={`${IS_TAURI ? "p-1" : "p-1.5"} rounded-[4px] hover:bg-[#f2f3f4] text-[#43484f] hover:text-[#17191c] border border-transparent hover:border-[#d8dbdf] transition-all cursor-pointer text-sm`}
             title="Harness 设置与版本同步"
           >
             <Icon icon={Settings} size={16} />
