@@ -75,9 +75,23 @@ export interface OrbitServerInstance {
   shutdown: () => Promise<void>;
 }
 
+function resolveEnvPaths(env?: Record<string, string>, baseDir: string = process.cwd()): Record<string, string> | undefined {
+  if (!env) return undefined;
+  const res: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v === "string" && (v.startsWith("./") || v.startsWith("../"))) {
+      res[k] = path.resolve(baseDir, v);
+    } else {
+      res[k] = v;
+    }
+  }
+  return res;
+}
+
 export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerInstance> {
   const loaded = loadConfigDetailed(opts.configPath);
   const config = opts.config ?? loaded.config;
+  const configDir = loaded.configPath ? path.dirname(loaded.configPath) : process.cwd();
   // Diagnostics default to the logger setting; sidecar passes diagnostics: true explicitly
   // because its stdout must stay clean while stderr diagnostics remain live.
   const diagnostics = opts.diagnostics ?? (opts.logger !== false);
@@ -345,11 +359,12 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     }
   } else {
     for (const [harnessName, hConfig] of Object.entries(config.harnesses)) {
+      const resolvedHarnessEnv = resolveEnvPaths(hConfig.env, configDir);
       if (harnessName === "dsh") {
         const adapter = new DshAdapter({
           binPath: hConfig.command,
           args: hConfig.args,
-          env: hConfig.env,
+          env: resolvedHarnessEnv,
         });
         adapters.set(harnessName, adapter);
         registry.registerAdapter(harnessName, adapter);
@@ -359,7 +374,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
           kind: harnessName as HarnessKind,
           command: hConfig.command,
           args: hConfig.args,
-          env: hConfig.env,
+          env: resolvedHarnessEnv,
         });
         adapters.set(harnessName, adapter);
         registry.registerAdapter(harnessName, adapter);
@@ -452,7 +467,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         cwd: resolvedSeatCwd,
         label: seatCfg.label,
         model: configuredModel,
-        env: seatCfg.env,
+        env: resolveEnvPaths(seatCfg.env, configDir),
         role: seatCfg.role,
         mcpServers,
       });

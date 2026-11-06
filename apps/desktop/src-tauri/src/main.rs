@@ -91,33 +91,32 @@ fn main() {
                 let web_dist_str = resource_web.to_string_lossy().to_string();
                 let app_data_str = app_data_dir.to_string_lossy().to_string();
 
-                // F6-P0-2: First run — seed <appData>/orbit.config.json from the bundled example
-                // so the sidecar never boots with zero harnesses (cwd of a Finder-launched app
-                // is "/", so ./orbit.config.json would never be found).
-                let config_path = app_data_dir.join("orbit.config.json");
-                if !config_path.exists() {
-                    let example = app
-                        .path()
-                        .resource_dir()
-                        .map(|r| r.join("orbit.config.example.json"));
-                    if let Ok(example_path) = example {
-                        match std::fs::copy(&example_path, &config_path) {
-                            Ok(_) => {
+                // F6-P0-2: Prefer local repo orbit.config.json when running in dev;
+                // otherwise fall back to <appData>/orbit.config.json for standalone bundled app.
+                let repo_config = std::path::Path::new("../../orbit.config.json");
+                let cwd_config = std::path::Path::new("./orbit.config.json");
+                let config_path = if repo_config.exists() {
+                    repo_config.to_path_buf()
+                } else if cwd_config.exists() {
+                    cwd_config.to_path_buf()
+                } else {
+                    let app_config = app_data_dir.join("orbit.config.json");
+                    if !app_config.exists() {
+                        let example = app
+                            .path()
+                            .resource_dir()
+                            .map(|r| r.join("orbit.config.example.json"));
+                        if let Ok(example_path) = example {
+                            if let Ok(_) = std::fs::copy(&example_path, &app_config) {
                                 eprintln!(
                                     "[desktop] Seeded default config: {}",
-                                    config_path.display()
-                                );
-                            }
-                            Err(e) => {
-                                eprintln!(
-                                    "[desktop] Failed to seed config from {}: {}",
-                                    example_path.display(),
-                                    e
+                                    app_config.display()
                                 );
                             }
                         }
                     }
-                }
+                    app_config
+                };
                 let config_str = config_path.to_string_lossy().to_string();
 
                 let sidecar_holder = sidecar_holder.clone();
