@@ -572,13 +572,23 @@ export function reduceEvent(
           (m) => m.runId === event.runId && m.channel === "assistant" && m.text
         );
         if (!leadProducedText) {
+          const isFailed = event.status === "failed";
+          let failText = "⚠️ 主 Agent 未给出复核结论，请点击上方派活卡片查看子任务原始汇报。";
+          if (isFailed) {
+            const errStr = event.error || "";
+            if (/auth|unauthori|credential|token/i.test(errStr)) {
+              failText = `⚠️ 主 Agent 运行失败: 认证未通过 (${event.error})。请检查 API Key、凭据配置或本地代理。`;
+            } else {
+              failText = `⚠️ 主 Agent 运行失败: ${event.error || "执行异常"}`;
+            }
+          }
           nextMessages.push({
             id: `fb_${event.runId}_${Date.now()}`,
             runId: event.runId,
             taskId,
             sender: "System",
             channel: "system",
-            text: "⚠️ 主 Agent 未给出复核结论，请点击上方派活卡片查看子任务原始汇报。",
+            text: failText,
             timestamp: formatTimestamp((event as any).ts),
           });
         }
