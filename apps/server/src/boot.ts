@@ -428,6 +428,11 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
           ]
         : undefined;
 
+      // Ensure relative cwds (e.g. "." in config) resolve to valid absolute path
+      const resolvedSeatCwd = path.isAbsolute(seatCfg.cwd)
+        ? seatCfg.cwd
+        : path.resolve(sessionStore.defaultWorkspace, seatCfg.cwd);
+
       // Pre-register so MCP handshake during createSeat finds the seat
       const entry: SeatEntry = {
         seatId: seatCfg.seatId,
@@ -435,7 +440,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         role: seatCfg.role,
         model: configuredModel,
         adapterId: seatCfg.harness,
-        handle: { spec: { ...seatCfg, model: configuredModel }, handleId: seatCfg.seatId },
+        handle: { spec: { ...seatCfg, cwd: resolvedSeatCwd, model: configuredModel }, handleId: seatCfg.seatId },
         status: "idle",
         lastSeenAt: new Date().toISOString(),
       };
@@ -444,7 +449,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       const handle = await adapter.createSeat({
         seatId: seatCfg.seatId,
         harness: seatCfg.harness,
-        cwd: seatCfg.cwd,
+        cwd: resolvedSeatCwd,
         label: seatCfg.label,
         model: configuredModel,
         env: seatCfg.env,
@@ -457,7 +462,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       entry.agentVersion = handle.agentInfo?.version;
       entry.label = seatCfg.label;
       entry.model = handle.agentInfo?.model || configuredModel;
-      entry.cwd = seatCfg.cwd;
+      entry.cwd = resolvedSeatCwd;
       entry.capabilities = probedCaps.get(seatCfg.harness);
 
       if (handle.pid) {

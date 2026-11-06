@@ -42,6 +42,7 @@
     "dsh": {
       "command": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
       "args": [],
+      "model": "deepseek-chat",
       "versionCommand": [
         "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
         "--version"
@@ -87,6 +88,7 @@
     {
       "seatId": "agent://dsh/worker-1",
       "harness": "dsh",
+      "model": "deepseek-chat",
       "cwd": ".",
       "role": "worker",
       "label": "dsh-worker"
