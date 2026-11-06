@@ -349,13 +349,13 @@ export const App: React.FC = () => {
       {/* Top Console Bar (S1-4: Cleaned to Brand, Workspace, Seq, and Settings Gear) */}
       <header
         data-tauri-drag-region
-        className={`border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex items-center justify-between shrink-0 select-none z-30 ${
-          IS_TAURI ? "h-[38px]" : "h-12"
+        className={`border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex justify-between shrink-0 select-none z-30 ${
+          IS_TAURI ? "h-[38px] pt-[5px] items-start" : "h-12 items-center"
         }`}
-        style={IS_TAURI ? { paddingLeft: 98 } : undefined}
+        style={IS_TAURI ? { paddingLeft: 96 } : undefined}
       >
         {/* Brand & Workspace */}
-        <div className="flex items-center gap-4" data-tauri-drag-region>
+        <div className={`flex items-center gap-4 ${IS_TAURI ? "h-[20px]" : ""}`} data-tauri-drag-region>
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 bg-[#17191c] inline-block" />
             <span className="font-bold tracking-wider text-xs font-mono text-[#17191c]">
@@ -409,7 +409,7 @@ export const App: React.FC = () => {
         </div>
 
         {/* Right side: Demo playback (if ?demo=1) + Seq Counter + Settings Gear */}
-        <div className="flex items-center gap-4">
+        <div className={`flex items-center gap-4 ${IS_TAURI ? "h-[20px]" : ""}`}>
           {isDemoMode && (
             <div className="flex items-center gap-1.5">
               <button

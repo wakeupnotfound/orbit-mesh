@@ -222,17 +222,11 @@ fn main() {
                             // edge-to-edge underneath them, so the header becomes the window chrome.
                             #[cfg(target_os = "macos")]
                             {
-                                // F7: native titlebar height is 38px, matching web header h-[38px].
-                                // Traffic lights are 12x12 circles with 8px spacing, centered at y ≈ 19.
-                                const TRAFFIC_LIGHT_X: f64 = 18.0;
-                                const TRAFFIC_LIGHT_Y: f64 = 13.0;
+                                // F7: native titlebar Overlay. Leave traffic lights at default macOS coordinates
+                                // (y_center ≈ 14px) and align the web header to match in CSS (h-[38px] pt-[5px]).
                                 builder = builder
                                     .hidden_title(true)
-                                    .title_bar_style(tauri::TitleBarStyle::Overlay)
-                                    .traffic_light_position(tauri::LogicalPosition::new(
-                                        TRAFFIC_LIGHT_X,
-                                        TRAFFIC_LIGHT_Y,
-                                    ));
+                                    .title_bar_style(tauri::TitleBarStyle::Overlay);
                             }
                             let window_res = builder.build();
 
