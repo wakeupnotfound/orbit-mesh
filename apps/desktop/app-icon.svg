@@ -21,26 +21,40 @@
       <stop offset="0%" stop-color="#a1a1aa"/>
       <stop offset="100%" stop-color="#71717a"/>
     </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#000000" flood-opacity="0.55"/>
-      <feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#e4e4e7" flood-opacity="0.2"/>
+    <!-- Plane shadow -->
+    <filter id="plane-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#000000" flood-opacity="0.6"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#e4e4e7" flood-opacity="0.25"/>
+    </filter>
+    <!-- Apple HIG standard icon ambient drop shadow on Dock shelf -->
+    <filter id="dock-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#000000" flood-opacity="0.32"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000000" flood-opacity="0.24"/>
     </filter>
   </defs>
-  <rect width="1024" height="1024" rx="228" fill="url(#bg)"/>
-  <rect x="2" y="2" width="1020" height="1020" rx="226" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="4"/>
 
-  <!-- Orbital ellipse -->
-  <ellipse cx="480" cy="560" rx="340" ry="200" transform="rotate(-28 480 560)" fill="none" stroke="url(#orb)" stroke-width="22" stroke-linecap="round" stroke-dasharray="800 240" stroke-dashoffset="120"/>
+  <!-- Apple macOS HIG Standard Icon: 824x824 squircle centered in 1024x1024 canvas (100px margin) -->
+  <g filter="url(#dock-shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+    <!-- Subtle 1px inner bezel highlight -->
+    <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="2.5"/>
 
-  <!-- 3D Faceted Origami Paper Plane -->
-  <g filter="url(#shadow)" transform="translate(10, -10)">
-    <polygon points="680,260 320,580 490,560" fill="url(#wing-top)"/>
-    <polygon points="680,260 490,560 480,680" fill="url(#wing-under)"/>
-    <polygon points="680,260 480,680 720,490" fill="url(#wing-right)"/>
-    <line x1="680" y1="260" x2="490" y2="560" stroke="rgba(255,255,255,0.75)" stroke-width="2"/>
+    <!-- Scaled inner artwork centered at 512, 512 -->
+    <g transform="translate(512, 512) scale(0.82) translate(-512, -512)">
+      <!-- Orbital ellipse -->
+      <ellipse cx="480" cy="560" rx="340" ry="200" transform="rotate(-28 480 560)" fill="none" stroke="url(#orb)" stroke-width="24" stroke-linecap="round" stroke-dasharray="800 240" stroke-dashoffset="120"/>
+
+      <!-- 3D Faceted Origami Paper Plane -->
+      <g filter="url(#plane-shadow)" transform="translate(10, -10)">
+        <polygon points="680,260 320,580 490,560" fill="url(#wing-top)"/>
+        <polygon points="680,260 490,560 480,680" fill="url(#wing-under)"/>
+        <polygon points="680,260 480,680 720,490" fill="url(#wing-right)"/>
+        <line x1="680" y1="260" x2="490" y2="560" stroke="rgba(255,255,255,0.8)" stroke-width="2.2"/>
+      </g>
+
+      <!-- Glowing Gold Beacon at plane tip -->
+      <circle cx="690" cy="250" r="15" fill="#fbbf24"/>
+      <circle cx="690" cy="250" r="32" fill="#f59e0b" opacity="0.45"/>
+    </g>
   </g>
-
-  <!-- Glowing Gold Beacon at plane tip -->
-  <circle cx="690" cy="250" r="14" fill="#fbbf24"/>
-  <circle cx="690" cy="250" r="30" fill="#f59e0b" opacity="0.45"/>
 </svg>

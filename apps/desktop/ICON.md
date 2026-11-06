@@ -15,7 +15,7 @@ The final mark (Origami Precision in monochrome titanium & gold) is built for Or
 
 | Element | Value |
 | --- | --- |
-| Tile | Dark obsidian squircle, radial gradient `#17191c` → `#0a0b0d`, 228px radius |
+| Tile | Apple macOS HIG 824x824 squircle (100px margins on 1024 canvas, rx=185), radial gradient `#17191c` → `#0a0b0d` |
 | Orbit ring | Titanium metallic arc `#52525b` → `#e4e4e7` → `#fafafa`, 22px stroke |
 | Plane | 3D faceted origami paper plane: `#ffffff` (top wing), `#e4e4e7` (right wing), `#a1a1aa` (keel shadow) |
 | Beacon | Radiant solar gold star beacon at nose tip (`#fbbf24`, ambient glow `#f59e0b`) |
