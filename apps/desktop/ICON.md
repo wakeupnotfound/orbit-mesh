@@ -9,17 +9,16 @@ The paper-plane glyph is from **Lucide** (`send` icon), licensed under the **ISC
 - Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee
   is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
 
-## Composition
+## Composition (Palette E: 黑金钛晶 Monochrome Titanium & Gold)
 
-The final mark (ink tile + sage motion arc + Lucide send glyph) is original to this project,
-built with the SwarmDeck palette:
+The final mark (Origami Precision in monochrome titanium & gold) is built for Orbit Mesh:
 
 | Element | Value |
 | --- | --- |
-| Tile | radial gradient `#242C28` → `#111614`, 228px radius on a 1024 canvas |
-| Motion arc | gradient `#0E9F6E` → `#5EEAD4`, 44px stroke, round caps |
-| Trail | `#2E3C35` dashed, 14px |
-| Plane | `#F7FAF8` fill, 1.45 fold line in `#17191C` |
+| Tile | Dark obsidian squircle, radial gradient `#17191c` → `#0a0b0d`, 228px radius |
+| Orbit ring | Titanium metallic arc `#52525b` → `#e4e4e7` → `#fafafa`, 22px stroke |
+| Plane | 3D faceted origami paper plane: `#ffffff` (top wing), `#e4e4e7` (right wing), `#a1a1aa` (keel shadow) |
+| Beacon | Radiant solar gold star beacon at nose tip (`#fbbf24`, ambient glow `#f59e0b`) |
 
 ## Regenerating
 
