@@ -177,4 +177,184 @@ describe("WebSocket Protocol (C1-3, C1-4, C1-5, C1-6)", () => {
     ws.close();
     await instance.shutdown();
   });
+
+  it("compiles streamed <a2ui> Express blocks and routes client a2ui.action back to lead", async () => {
+    const fakeAdapter = new FakeAdapter("codex", {
+      delayMs: 15,
+      resultText:
+        'Summary ready.\n<a2ui>\nsurface("live-summary")\nt = Text("Done", "body")\nroot = Card(t)\n</a2ui>',
+    });
+
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59996, token: "ws-a2ui-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/main",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: {},
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      logger: false,
+    });
+
+    await instance.server.listen({ host: "127.0.0.1", port: 59996 });
+
+    const ws = new WebSocket("ws://127.0.0.1:59996/ws?t=ws-a2ui-token");
+    const frames: ServerFrame[] = [];
+    ws.on("message", (d) => frames.push(JSON.parse(d.toString())));
+
+    await new Promise<void>((resolve) => ws.on("open", () => resolve()));
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Trigger agent turn producing <a2ui> block
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: "send",
+        payload: { text: "Build card" },
+      })
+    );
+    await new Promise((r) => setTimeout(r, 150));
+
+    const a2uiEvent = frames.find(
+      (f) => f.type === "event" && (f.payload as any).type === "a2ui.messages"
+    ) as any;
+    expect(a2uiEvent).toBeDefined();
+    expect(a2uiEvent.payload.surfaceId).toBe("live-summary");
+
+    // Send a2ui.action back from renderer
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: "a2ui.action",
+        payload: {
+          surfaceId: "live-summary",
+          name: "confirm_deploy",
+          sourceComponentId: "btn_1",
+          context: { env: "prod" },
+        },
+      })
+    );
+    await new Promise((r) => setTimeout(r, 150));
+
+    const actionChat = frames.find(
+      (f) =>
+        f.type === "chat" &&
+        (f.payload as any).a2uiAction?.actionName === "confirm_deploy"
+    );
+    expect(actionChat).toBeDefined();
+
+    ws.close();
+    await instance.shutdown();
+  });
+
+  it("supports message.recall and message.edit over WebSocket with strictly monotonic seqs", async () => {
+    const fakeAdapter = new FakeAdapter("codex", {
+      delayMs: 15,
+      resultText: "Reply from mock lead",
+    });
+
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59997, token: "ws-rewind-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/main",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: {},
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      logger: false,
+    });
+
+    await instance.server.listen({ host: "127.0.0.1", port: 59997 });
+
+    const ws = new WebSocket("ws://127.0.0.1:59997/ws?t=ws-rewind-token");
+    const frames: ServerFrame[] = [];
+    ws.on("message", (d) => frames.push(JSON.parse(d.toString())));
+
+    await new Promise<void>((resolve) => ws.on("open", () => resolve()));
+    await new Promise((r) => setTimeout(r, 50));
+
+    // 1. Send initial message
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: "send",
+        payload: { text: "Original prompt", clientMsgId: "cmsg_orig" },
+      })
+    );
+    await new Promise((r) => setTimeout(r, 140));
+
+    const userMsg = instance.getProjection().messages.find((m) => m.clientMsgId === "cmsg_orig");
+    expect(userMsg).toBeDefined();
+
+    // 2. Edit the message and resend
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: "message.edit",
+        payload: {
+          messageId: userMsg!.id,
+          clientMsgId: "cmsg_orig",
+          text: "Edited prompt v2",
+          newClientMsgId: "cmsg_edited_v2",
+        },
+      })
+    );
+    await new Promise((r) => setTimeout(r, 180));
+
+    const editRewind = frames.find(
+      (f) => f.type === "chat.rewind" && (f.payload as any).action === "edit"
+    );
+    expect(editRewind).toBeDefined();
+
+    const editedUserMsg = instance.getProjection().messages.find((m) => m.clientMsgId === "cmsg_edited_v2");
+    expect(editedUserMsg).toBeDefined();
+    expect(editedUserMsg!.text).toBe("Edited prompt v2");
+    expect(editedUserMsg!.edited).toBe(true);
+
+    // 3. Recall the edited message
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: "message.recall",
+        payload: {
+          messageId: editedUserMsg!.id,
+          clientMsgId: "cmsg_edited_v2",
+        },
+      })
+    );
+    await new Promise((r) => setTimeout(r, 120));
+
+    const recallRewind = frames.find(
+      (f) => f.type === "chat.rewind" && (f.payload as any).action === "recall"
+    );
+    expect(recallRewind).toBeDefined();
+    expect((recallRewind!.payload as any).recalledText).toBe("Edited prompt v2");
+
+    const finalMsgs = instance.getProjection().messages;
+    expect(finalMsgs.some((m) => m.recalled?.originalText === "Edited prompt v2")).toBe(true);
+    expect(finalMsgs.some((m) => m.channel === "user" && m.text === "Edited prompt v2")).toBe(false);
+
+    // Verify all post-snapshot broadcast frames have strictly monotonic seqs (no seq inversion!)
+    const liveSeqs = frames.filter((f) => f.type !== "hello" && f.type !== "snapshot").map((f) => f.seq);
+    for (let i = 1; i < liveSeqs.length; i++) {
+      expect(liveSeqs[i]!).toBeGreaterThan(liveSeqs[i - 1]!);
+    }
+
+    ws.close();
+    await instance.shutdown();
+  });
 });

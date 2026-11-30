@@ -14,7 +14,7 @@ export interface AcpConnectionOptions {
   command: string;
   args: string[];
   cwd: string;
-  env?: Record<string, string>;
+  env?: Record<string, string | undefined>;
   requestTimeoutMs?: number;
   maxLineBytes?: number;
   onStderr?: (chunk: string) => void;
@@ -92,9 +92,20 @@ export class AcpConnection {
     return new Promise<AcpConnection>((resolve, reject) => {
       let child: ChildProcess;
       try {
+        let spawnEnv: NodeJS.ProcessEnv = process.env;
+        if (opts.env) {
+          spawnEnv = { ...process.env };
+          for (const [key, val] of Object.entries(opts.env)) {
+            if (val === undefined) {
+              delete spawnEnv[key];
+            } else {
+              spawnEnv[key] = val;
+            }
+          }
+        }
         child = spawn(opts.command, opts.args, {
           cwd: opts.cwd,
-          env: opts.env ? { ...process.env, ...opts.env } : process.env,
+          env: spawnEnv,
           stdio: ["pipe", "pipe", "pipe"],
           detached: process.platform !== "win32",
         });

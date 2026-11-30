@@ -18,6 +18,7 @@
     "@fastify/static": "^10.1.8",
     "@fastify/websocket": "^11.3.4",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@orbit/a2ui": "*",
     "@orbit/adapter-acp": "*",
     "@orbit/adapter-dsh": "*",
     "@orbit/adapter-sdk": "*",

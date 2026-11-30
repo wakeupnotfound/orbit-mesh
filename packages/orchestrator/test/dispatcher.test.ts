@@ -298,4 +298,72 @@ describe("Dispatcher (B1-4, B1-5, B1-6, B1-7)", () => {
     expect(resultB.resultText).toBe("Task B finished cleanly");
   });
 
+  it("defers onSeatChange after run.finished usage updates so frame seqs stay strictly monotonic, and executes onSeatIdle reload before next task", async () => {
+    const bus = new EventBus();
+    const registry = new SeatRegistry();
+    const adapter = new FakeAdapter("codex", {
+      delayMs: 15,
+      resultText: "done",
+    });
+    adapter.onEvent((e) => bus.emit(e));
+    registry.registerAdapter("adapter-1", adapter);
+
+    const timeline: Array<{ kind: string; seq: number }> = [];
+    registry.onSeatChange = () => {
+      timeline.push({ kind: "seat", seq: bus.nextSeq() });
+    };
+
+    registry.addSeat({
+      seatId: "agent://codex/worker-1",
+      harness: "codex",
+      role: "worker",
+      adapterId: "adapter-1",
+      handle: { spec: { seatId: "agent://codex/worker-1", harness: "codex", cwd: "/tmp" }, handleId: "h1" },
+      status: "idle",
+      lastSeenAt: new Date().toISOString(),
+    });
+
+    const reloadOrder: string[] = [];
+    const dispatcher = new Dispatcher(registry, bus);
+    dispatcher.onSeatIdle = async (seatId) => {
+      const seat = registry.get(seatId);
+      if (seat?.pendingReload) {
+        seat.pendingReload = false;
+        reloadOrder.push(`reloaded:${seatId}`);
+      }
+    };
+
+    // Downstream bus subscriber (simulating ws.ts + journal)
+    bus.subscribe((event, seq) => {
+      timeline.push({ kind: event.type, seq });
+      if (event.type === "run.started") {
+        reloadOrder.push(`started:${event.taskId}`);
+      }
+    });
+
+    const t1 = makeTaskRecord("t_first", "agent://codex/worker-1");
+    const t2 = makeTaskRecord("t_second", "agent://codex/worker-1");
+
+    const h1 = await dispatcher.submit(t1);
+    // Mark pendingReload while seat is busy running t_first
+    registry.get("agent://codex/worker-1")!.pendingReload = true;
+    const h2Promise = dispatcher.submit(t2);
+
+    await h1.done;
+    const h2 = await h2Promise;
+    await h2.done;
+
+    // Every emitted frame seq recorded in timeline must be strictly increasing (zero inversions!)
+    for (let i = 1; i < timeline.length; i++) {
+      expect(timeline[i]!.seq).toBeGreaterThan(timeline[i - 1]!.seq);
+    }
+
+    // Deferred reload must have run strictly after t_first started and strictly before t_second started
+    expect(reloadOrder).toEqual([
+      "started:t_first",
+      "reloaded:agent://codex/worker-1",
+      "started:t_second",
+    ]);
+  });
+
 });

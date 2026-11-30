@@ -1,7 +1,7 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use serde::Deserialize;
@@ -23,24 +23,34 @@ struct ReadyMessage {
 #[derive(Clone, Default)]
 struct SidecarProcessHolder(Arc<Mutex<Option<(u32, CommandChild)>>>);
 
-/// F6.1 & P2: Resolve login shell's PATH without interactive banner pollution (-lc + last line)
+/// F6.1 & P2: Resolve login/interactive shell PATH (includes .zshrc tools like nvm/bun/homebrew when launched from Finder) without banner pollution.
 fn resolve_login_shell_path() -> String {
+    const SENTINEL: &str = "__ORBIT_PATH__";
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    match Command::new(&shell)
-        .args(["-lc", "printf '%s' \"$PATH\""])
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            let out_str = String::from_utf8_lossy(&output.stdout);
-            out_str
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .last()
-                .map(|s| s.trim().to_string())
-                .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())
+    let script = format!("printf '\\n{SENTINEL}%s\\n' \"$PATH\"");
+
+    for flag in ["-ilc", "-lc"] {
+        if let Ok(output) = Command::new(&shell)
+            .stdin(Stdio::null())
+            .args([flag, &script])
+            .output()
+        {
+            if output.status.success() {
+                let out_str = String::from_utf8_lossy(&output.stdout);
+                if let Some(found) = out_str
+                    .lines()
+                    .rev()
+                    .find_map(|line| line.trim().strip_prefix(SENTINEL))
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                {
+                    return found;
+                }
+            }
         }
-        _ => std::env::var("PATH").unwrap_or_default(),
     }
+
+    std::env::var("PATH").unwrap_or_default()
 }
 
 fn kill_sidecar(holder: &SidecarProcessHolder) {
@@ -83,19 +93,36 @@ fn main() {
 
                 std::fs::create_dir_all(&app_data_dir).ok();
 
-                // 2. Resolve resource web dist path
-                let resource_web = app.path().resource_dir()
+                // 2. Resolve web dist path (in debug builds, prefer live workspace apps/web/dist)
+                let fallback_resource_web = app
+                    .path()
+                    .resource_dir()
                     .map(|r| r.join("web"))
                     .unwrap_or_else(|_| std::path::PathBuf::from("apps/web/dist"));
+
+                let resource_web = if cfg!(debug_assertions) {
+                    ["../../web/dist", "../../../web/dist", "./apps/web/dist"]
+                        .iter()
+                        .map(std::path::Path::new)
+                        .find(|p| p.join("index.html").exists())
+                        .and_then(|p| std::fs::canonicalize(p).ok())
+                        .unwrap_or(fallback_resource_web)
+                } else {
+                    fallback_resource_web
+                };
 
                 let web_dist_str = resource_web.to_string_lossy().to_string();
                 let app_data_str = app_data_dir.to_string_lossy().to_string();
 
                 // F6-P0-2: Prefer local repo orbit.config.json when running in dev;
                 // otherwise fall back to <appData>/orbit.config.json for standalone bundled app.
+                // In monorepo, src-tauri is 3 levels deep (apps/desktop/src-tauri -> root).
+                let repo_root_config = std::path::Path::new("../../../orbit.config.json");
                 let repo_config = std::path::Path::new("../../orbit.config.json");
                 let cwd_config = std::path::Path::new("./orbit.config.json");
-                let config_path = if repo_config.exists() {
+                let config_path = if repo_root_config.exists() {
+                    repo_root_config.to_path_buf()
+                } else if repo_config.exists() {
                     repo_config.to_path_buf()
                 } else if cwd_config.exists() {
                     cwd_config.to_path_buf()
@@ -165,8 +192,8 @@ fn main() {
 
                     let mut target_url = None;
 
-                    // 4. Read stdout line looking for orbitReady JSON (20s timeout)
-                    let timeout = tokio::time::sleep(Duration::from_secs(20));
+                    // 4. Read stdout line looking for orbitReady JSON (60s timeout for cold npx/harness initialization)
+                    let timeout = tokio::time::sleep(Duration::from_secs(60));
                     tokio::pin!(timeout);
 
                     loop {
@@ -241,9 +268,11 @@ fn main() {
                                 });
                             }
                         } else {
+                            kill_sidecar(&sidecar_holder);
                             open_error_window(&handle);
                         }
                     } else {
+                        kill_sidecar(&sidecar_holder);
                         open_error_window(&handle);
                     }
                 });

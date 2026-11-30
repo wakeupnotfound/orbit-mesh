@@ -46,6 +46,9 @@ export class AcpEventTranslator {
   private usage: {
     inputTokens?: number;
     outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheCreationTokens?: number;
+    totalTokens?: number;
     durationMs?: number;
     costUsd?: number;
     contextUsed?: number;
@@ -260,16 +263,39 @@ export class AcpEventTranslator {
           this.usage.costUsd = cost.amount;
         }
 
-        // Also support legacy/synthetic token breakdown if present
+        // Also support token breakdown across ACP providers & synthetic updates
         const u = (update.usage ?? update) as Record<string, unknown>;
-        if (typeof u.inputTokens === "number") {
-          this.usage.inputTokens = (this.usage.inputTokens ?? 0) + u.inputTokens;
+        const inputVal = u.inputTokens ?? u.input_tokens;
+        const outputVal = u.outputTokens ?? u.output_tokens;
+        const cacheReadVal =
+          u.cacheReadTokens ??
+          u.cache_read_input_tokens ??
+          u.cachedInputTokens ??
+          u.cached_input_tokens;
+        const cacheCreateVal =
+          u.cacheCreationTokens ?? u.cache_creation_input_tokens ?? u.cacheWriteTokens;
+        const totalVal = u.totalTokens ?? u.total_tokens;
+        const durVal = u.durationMs ?? u.duration_ms;
+
+        if (typeof inputVal === "number" && inputVal >= 0) {
+          this.usage.inputTokens = (this.usage.inputTokens ?? 0) + Math.trunc(inputVal);
         }
-        if (typeof u.outputTokens === "number") {
-          this.usage.outputTokens = (this.usage.outputTokens ?? 0) + u.outputTokens;
+        if (typeof outputVal === "number" && outputVal >= 0) {
+          this.usage.outputTokens = (this.usage.outputTokens ?? 0) + Math.trunc(outputVal);
         }
-        if (typeof u.durationMs === "number") {
-          this.usage.durationMs = (this.usage.durationMs ?? 0) + u.durationMs;
+        if (typeof cacheReadVal === "number" && cacheReadVal >= 0) {
+          this.usage.cacheReadTokens =
+            (this.usage.cacheReadTokens ?? 0) + Math.trunc(cacheReadVal);
+        }
+        if (typeof cacheCreateVal === "number" && cacheCreateVal >= 0) {
+          this.usage.cacheCreationTokens =
+            (this.usage.cacheCreationTokens ?? 0) + Math.trunc(cacheCreateVal);
+        }
+        if (typeof totalVal === "number" && totalVal >= 0) {
+          this.usage.totalTokens = (this.usage.totalTokens ?? 0) + Math.trunc(totalVal);
+        }
+        if (typeof durVal === "number" && durVal >= 0) {
+          this.usage.durationMs = (this.usage.durationMs ?? 0) + Math.trunc(durVal);
         }
         if (typeof u.costUsd === "number" && this.usage.costUsd === undefined) {
           this.usage.costUsd = u.costUsd;
@@ -289,6 +315,60 @@ export class AcpEventTranslator {
     }
   }
 
+  hasTokenUsage(): boolean {
+    return (
+      (this.usage.inputTokens ?? 0) > 0 ||
+      (this.usage.outputTokens ?? 0) > 0 ||
+      (this.usage.cacheReadTokens ?? 0) > 0 ||
+      (this.usage.cacheCreationTokens ?? 0) > 0 ||
+      (this.usage.totalTokens ?? 0) > 0
+    );
+  }
+
+  mergeUsage(extra?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheCreationTokens?: number;
+    totalTokens?: number;
+    durationMs?: number;
+    costUsd?: number;
+    contextUsed?: number;
+    contextSize?: number;
+  }): void {
+    if (!extra) return;
+    if (typeof extra.inputTokens === "number" && this.usage.inputTokens === undefined) {
+      this.usage.inputTokens = Math.max(0, Math.trunc(extra.inputTokens));
+    }
+    if (typeof extra.outputTokens === "number" && this.usage.outputTokens === undefined) {
+      this.usage.outputTokens = Math.max(0, Math.trunc(extra.outputTokens));
+    }
+    if (typeof extra.cacheReadTokens === "number" && this.usage.cacheReadTokens === undefined) {
+      this.usage.cacheReadTokens = Math.max(0, Math.trunc(extra.cacheReadTokens));
+    }
+    if (
+      typeof extra.cacheCreationTokens === "number" &&
+      this.usage.cacheCreationTokens === undefined
+    ) {
+      this.usage.cacheCreationTokens = Math.max(0, Math.trunc(extra.cacheCreationTokens));
+    }
+    if (typeof extra.totalTokens === "number" && this.usage.totalTokens === undefined) {
+      this.usage.totalTokens = Math.max(0, Math.trunc(extra.totalTokens));
+    }
+    if (typeof extra.durationMs === "number" && this.usage.durationMs === undefined) {
+      this.usage.durationMs = Math.max(0, Math.trunc(extra.durationMs));
+    }
+    if (typeof extra.costUsd === "number" && this.usage.costUsd === undefined) {
+      this.usage.costUsd = extra.costUsd;
+    }
+    if (typeof extra.contextUsed === "number" && this.usage.contextUsed === undefined) {
+      this.usage.contextUsed = Math.max(0, Math.trunc(extra.contextUsed));
+    }
+    if (typeof extra.contextSize === "number" && this.usage.contextSize === undefined) {
+      this.usage.contextSize = Math.max(0, Math.trunc(extra.contextSize));
+    }
+  }
+
   /**
    * I2: run.finished from promptResult.
    */
@@ -300,6 +380,27 @@ export class AcpEventTranslator {
       this.start();
     }
     this._finished = true;
+
+    const rawUsage = (result as any)?.usage as Record<string, unknown> | undefined;
+    if (rawUsage && typeof rawUsage === "object") {
+      this.mergeUsage({
+        inputTokens: typeof rawUsage.inputTokens === "number" ? rawUsage.inputTokens : (typeof rawUsage.input_tokens === "number" ? rawUsage.input_tokens : undefined),
+        outputTokens: typeof rawUsage.outputTokens === "number" ? rawUsage.outputTokens : (typeof rawUsage.output_tokens === "number" ? rawUsage.output_tokens : undefined),
+        cacheReadTokens: typeof rawUsage.cacheReadTokens === "number" ? rawUsage.cacheReadTokens : (typeof rawUsage.cache_read_input_tokens === "number" ? rawUsage.cache_read_input_tokens : undefined),
+        cacheCreationTokens: typeof rawUsage.cacheCreationTokens === "number" ? rawUsage.cacheCreationTokens : (typeof rawUsage.cache_creation_input_tokens === "number" ? rawUsage.cache_creation_input_tokens : undefined),
+        totalTokens: typeof rawUsage.totalTokens === "number" ? rawUsage.totalTokens : (typeof rawUsage.total_tokens === "number" ? rawUsage.total_tokens : undefined),
+        durationMs: typeof rawUsage.durationMs === "number" ? rawUsage.durationMs : undefined,
+        costUsd: typeof rawUsage.costUsd === "number" ? rawUsage.costUsd : undefined,
+      });
+    }
+
+    if (
+      this.usage.durationMs === undefined &&
+      (this.usage.outputTokens ?? 0) > 0 &&
+      result.durationMs > 0
+    ) {
+      this.usage.durationMs = Math.trunc(result.durationMs);
+    }
 
     const { status, truncated } = this.mapStopReason(result.stopReason);
     const hasUsage = Object.keys(this.usage).length > 0;

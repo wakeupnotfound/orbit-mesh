@@ -4,7 +4,7 @@ import fastifyWebsocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import fastifyMultipart from "@fastify/multipart";
 import path from "node:path";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { SessionStore } from "./session-store.js";
 import { AttachmentStore } from "./attachment-store.js";
 import { toSeatView } from "./views.js";
@@ -19,7 +19,12 @@ import {
   TaskRouter,
   type SeatEntry,
 } from "@orbit/orchestrator";
-import { agentNameMatchesHarness, type HarnessKind } from "@orbit/protocol";
+import {
+  agentNameMatchesHarness,
+  collectSecretsFromConfig,
+  redactSensitiveValue,
+  type HarnessKind,
+} from "@orbit/protocol";
 
 import {
   initialStoreState,
@@ -30,6 +35,7 @@ import { loadConfigDetailed, type OrbitConfig } from "./config.js";
 import { setupWebSocket } from "./ws.js";
 import { setupHttpRoutes } from "./http.js";
 import { setupMcp } from "./mcp.js";
+import { GroupContextTracker } from "./group-chat.js";
 import os from "node:os";
 import { JournalStore } from "./journal.js";
 import {
@@ -90,8 +96,11 @@ function resolveEnvPaths(env?: Record<string, string>, baseDir: string = process
 
 export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerInstance> {
   const loaded = loadConfigDetailed(opts.configPath);
+  const effectiveConfigPath = opts.configPath
+    ? path.resolve(opts.configPath)
+    : loaded.configPath;
   const config = opts.config ?? loaded.config;
-  const configDir = loaded.configPath ? path.dirname(loaded.configPath) : process.cwd();
+  const configDir = effectiveConfigPath ? path.dirname(effectiveConfigPath) : process.cwd();
   // Diagnostics default to the logger setting; sidecar passes diagnostics: true explicitly
   // because its stdout must stay clean while stderr diagnostics remain live.
   const diagnostics = opts.diagnostics ?? (opts.logger !== false);
@@ -214,26 +223,43 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     sessionProjections.set(sid, current);
   };
 
+  const getRuntimeSecrets = () => collectSecretsFromConfig(config, token);
+  const compactSessionNotes = new Map<string, string>();
+  const groupContext = new GroupContextTracker();
+  const authoritativeSink: { emit?: (frame: any, sessionId?: string) => void } = {};
+
   // Restore state from journal on startup (S3 / S4 & S2-1)
   journal.isReplaying = true;
   const { records, maxSeq } = journal.readValidRecords();
-  bus.setInitialSeq(maxSeq);
+  const maxSessionSeq = sessionStore
+    .list(true)
+    .reduce((acc, s) => Math.max(acc, s.lastSeq || 0), 0);
+  bus.setInitialSeq(Math.max(maxSeq, maxSessionSeq));
 
   // S2 P3: Recount exact messages from journal so sess_legacy and all sessions have accurate counts
   sessionStore.resetMessageCounts();
 
+  const replaySecrets = getRuntimeSecrets();
   for (const record of records) {
     const sid = record.sessionId || "sess_legacy";
     const frameWithTs =
-      record.frame.type === "event" || record.frame.type === "chat"
+      record.frame.type === "event" ||
+      record.frame.type === "chat" ||
+      record.frame.type === "chat.rewind"
         ? {
             ...record.frame,
             payload: {
               ...(record.frame.payload as any),
               ts: (record.frame.payload as any).ts || record.ts,
+              ...(record.frame.type === "chat.rewind" && !(record.frame.payload as any).timestamp
+                ? { timestamp: record.ts }
+                : {}),
             },
           }
         : record.frame;
+    const redactedReplayFrame = redactSensitiveValue(frameWithTs, {
+      extraSecrets: replaySecrets,
+    });
 
     let proj = sessionProjections.get(sid);
     if (!proj) {
@@ -247,13 +273,61 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     }
     proj = reduceAction(proj, {
       kind: "frame",
-      frame: frameWithTs as any,
+      frame: redactedReplayFrame as any,
     });
     sessionProjections.set(sid, proj);
     sessionStore.touch(sid, record.seq, record.frame.type === "chat");
   }
   sessionStore.save();
   journal.isReplaying = false;
+
+  // Reload any seat whose config (model / API key / baseUrl) changed while it was busy,
+  // right after the active task settles and strictly before the next queued task starts.
+  dispatcher.onSeatIdle = async (seatId: string) => {
+    const seat = registry.get(seatId);
+    if (!seat || !seat.pendingReload) return;
+    seat.pendingReload = false;
+
+    const hCfg = config.harnesses[seat.harness];
+    if (hCfg?.disabled || seat.disabled) {
+      registry.onSeatChange?.(seat);
+      return;
+    }
+
+    const adapter = registry.getAdapter(seat.adapterId) as any;
+    if (
+      !adapter ||
+      !seat.handle ||
+      typeof adapter.dispose !== "function" ||
+      typeof adapter.createSeat !== "function"
+    ) {
+      registry.onSeatChange?.(seat);
+      return;
+    }
+
+    const nextSpec = {
+      ...seat.handle.spec,
+      ...(seat.model ? { model: seat.model } : {}),
+      env: {
+        ...(seat.handle.spec.env || {}),
+        ...(adapter.profile?.env || {}),
+      },
+    };
+    try {
+      await adapter.dispose(seat.handle).catch(() => {});
+      const newHandle = await adapter.createSeat(nextSpec);
+      seat.handle = newHandle;
+      seat.status = "idle";
+      seat.lastSeenAt = new Date().toISOString();
+    } catch (err: any) {
+      seat.status = "error";
+      seat.lastSeenAt = new Date().toISOString();
+      if (diagnostics) {
+        console.warn(`[boot] Deferred reload failed for ${seatId}: ${err?.message || String(err)}`);
+      }
+    }
+    registry.onSeatChange?.(seat);
+  };
 
   // Build Fastify Server
   const server = fastify({
@@ -288,14 +362,24 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     attachmentStore,
     getProjection,
     updateProjection,
+    getSecrets: getRuntimeSecrets,
+    compactSessionNotes,
+    groupContext,
+    onAuthoritativeSinkReady: (emit) => {
+      authoritativeSink.emit = emit;
+    },
   });
 
   setupMcp(server, {
     registry,
     router,
     dispatcher,
+    bus,
     token,
     config,
+    groupContext,
+    getProjection,
+    getSecrets: getRuntimeSecrets,
   });
 
   const availableHarnesses = new Set<string>();
@@ -311,6 +395,14 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     sessionStore,
     attachmentStore,
     availableHarnesses,
+    configPath: effectiveConfigPath,
+    getProjection,
+    emitAuthoritativeFrame: (frame, sessionId) => {
+      authoritativeSink.emit?.(frame, sessionId);
+    },
+    compactSessionNotes,
+    groupContext,
+    getSecrets: getRuntimeSecrets,
   });
 
   // Serve static web app if dist directory exists
@@ -360,6 +452,51 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   } else {
     for (const [harnessName, hConfig] of Object.entries(config.harnesses)) {
       const resolvedHarnessEnv = resolveEnvPaths(hConfig.env, configDir);
+      // Keep isolated CLAUDE_CONFIG_DIR/settings.json aligned with orbit.config.json so stale
+      // settings.json env/model entries never override the configured model/baseUrl/apiKey.
+      if (harnessName === "claude-code" && resolvedHarnessEnv?.CLAUDE_CONFIG_DIR) {
+        const resolvedClaudeDir = path.resolve(resolvedHarnessEnv.CLAUDE_CONFIG_DIR);
+        const globalClaudeDir = path.join(os.homedir(), ".claude");
+        if (resolvedClaudeDir !== globalClaudeDir && existsSync(resolvedClaudeDir)) {
+          const settingsPath = path.join(resolvedClaudeDir, "settings.json");
+          try {
+            const existing = existsSync(settingsPath)
+              ? JSON.parse(readFileSync(settingsPath, "utf8"))
+              : {};
+            if (existing && typeof existing === "object") {
+              const effectiveModel =
+                hConfig.model ||
+                resolvedHarnessEnv.ANTHROPIC_MODEL ||
+                resolvedHarnessEnv.ANTHROPIC_DEFAULT_MODEL;
+              if (effectiveModel) {
+                existing.model = effectiveModel;
+              }
+              existing.env = {
+                ...(existing.env && typeof existing.env === "object" ? existing.env : {}),
+                ...(resolvedHarnessEnv.ANTHROPIC_BASE_URL
+                  ? { ANTHROPIC_BASE_URL: resolvedHarnessEnv.ANTHROPIC_BASE_URL }
+                  : {}),
+                ...(resolvedHarnessEnv.ANTHROPIC_API_KEY
+                  ? { ANTHROPIC_API_KEY: resolvedHarnessEnv.ANTHROPIC_API_KEY }
+                  : {}),
+                ...(effectiveModel
+                  ? {
+                      ANTHROPIC_MODEL: effectiveModel,
+                      ANTHROPIC_DEFAULT_MODEL: effectiveModel,
+                      ANTHROPIC_SMALL_FAST_MODEL:
+                        resolvedHarnessEnv.ANTHROPIC_SMALL_FAST_MODEL || effectiveModel,
+                      ANTHROPIC_DEFAULT_HAIKU_MODEL:
+                        resolvedHarnessEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL || effectiveModel,
+                    }
+                  : {}),
+              };
+              writeFileSync(settingsPath, JSON.stringify(existing, null, 2), "utf8");
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+      }
       if (harnessName === "dsh") {
         const adapter = new DshAdapter({
           binPath: hConfig.command,
@@ -383,27 +520,37 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     }
   }
 
-  // 2. probe() each harness
+  // 2. probe() each harness in parallel so slow cold-starts do not stack serially
   const probedCaps = new Map<string, any>();
-  for (const [harnessName, adapter] of adapters.entries()) {
-    try {
-      const caps = await adapter.probe();
-      probedCaps.set(harnessName, caps);
-      availableHarnesses.add(harnessName);
-      if (diagnostics) {
-        // F6-P3-2 regression fix: diagnostics gate means sidecar mode reaches this line,
-        // so the exit MUST be stderr (console.warn). console.log here polluted the
-        // ready-json stdout channel (caught in P3 review with 3 probed harnesses).
-        console.warn(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
+  await Promise.all(
+    Array.from(adapters.entries()).map(async ([harnessName, adapter]) => {
+      try {
+        const caps = await adapter.probe();
+        probedCaps.set(harnessName, caps);
+        availableHarnesses.add(harnessName);
+        if (diagnostics) {
+          // F6-P3-2 regression fix: diagnostics gate means sidecar mode reaches this line,
+          // so the exit MUST be stderr (console.warn). console.log here polluted the
+          // ready-json stdout channel (caught in P3 review with 3 probed harnesses).
+          console.warn(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
+        }
+      } catch (err: any) {
+        if (diagnostics) {
+          console.warn(`[${harnessName}] Harness unavailable: ${err.message}; skipping`);
+        }
       }
-    } catch (err: any) {
-      if (diagnostics) {
-        console.warn(`[${harnessName}] Harness unavailable: ${err.message}; skipping`);
-      }
-    }
-  }
+    })
+  );
 
-  // 3. createSeat() for each configured seat
+  // 3. Pre-register seats in deterministic config order, then createSeat() concurrently
+  const pendingSeats: Array<{
+    seatCfg: (typeof config.seats)[number];
+    adapter: AgentAdapter;
+    entry: SeatEntry;
+    configuredModel: string | undefined;
+    resolvedSeatCwd: string;
+  }> = [];
+
   for (const seatCfg of config.seats) {
     const adapter = adapters.get(seatCfg.harness);
     const harnessCfg = config.harnesses[seatCfg.harness];
@@ -414,6 +561,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
       seatCfg.env?.MODEL ||
       harnessCfg?.env?.ANTHROPIC_MODEL ||
       harnessCfg?.env?.MODEL;
+    const isDisabled = Boolean(seatCfg.disabled || harnessCfg?.disabled);
 
     if (!adapter || !availableHarnesses.has(seatCfg.harness)) {
       registry.addSeat({
@@ -424,104 +572,95 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         adapterId: seatCfg.harness,
         handle: { spec: { ...seatCfg, model: configuredModel }, handleId: seatCfg.seatId },
         status: "offline",
+        disabled: isDisabled ? true : undefined,
         lastSeenAt: new Date().toISOString(),
       });
       continue;
     }
 
-    try {
-      const isLead = seatCfg.role === "lead";
-      const mcpUrl = `http://${effectiveHost}:${actualPort}/mcp?seat=${encodeURIComponent(seatCfg.seatId)}&t=${token}`;
-      const mcpServers = isLead
-        ? [
-            {
-              type: "http" as const,
-              name: "orbit-mesh",
-              url: mcpUrl,
-              headers: [],
-            },
-          ]
-        : undefined;
+    // Ensure relative cwds (e.g. "." in config) resolve to valid absolute path
+    const resolvedSeatCwd = path.isAbsolute(seatCfg.cwd)
+      ? seatCfg.cwd
+      : path.resolve(sessionStore.defaultWorkspace, seatCfg.cwd);
 
-      // Ensure relative cwds (e.g. "." in config) resolve to valid absolute path
-      const resolvedSeatCwd = path.isAbsolute(seatCfg.cwd)
-        ? seatCfg.cwd
-        : path.resolve(sessionStore.defaultWorkspace, seatCfg.cwd);
+    // Pre-register so MCP handshake during createSeat finds the seat in config order
+    const entry: SeatEntry = {
+      seatId: seatCfg.seatId,
+      harness: seatCfg.harness,
+      role: seatCfg.role,
+      model: configuredModel,
+      adapterId: seatCfg.harness,
+      handle: { spec: { ...seatCfg, cwd: resolvedSeatCwd, model: configuredModel }, handleId: seatCfg.seatId },
+      status: "idle",
+      disabled: isDisabled ? true : undefined,
+      lastSeenAt: new Date().toISOString(),
+    };
+    registry.addSeat(entry);
+    pendingSeats.push({ seatCfg, adapter, entry, configuredModel, resolvedSeatCwd });
+  }
 
-      // Pre-register so MCP handshake during createSeat finds the seat
-      const entry: SeatEntry = {
-        seatId: seatCfg.seatId,
-        harness: seatCfg.harness,
-        role: seatCfg.role,
-        model: configuredModel,
-        adapterId: seatCfg.harness,
-        handle: { spec: { ...seatCfg, cwd: resolvedSeatCwd, model: configuredModel }, handleId: seatCfg.seatId },
-        status: "idle",
-        lastSeenAt: new Date().toISOString(),
-      };
-      registry.addSeat(entry);
+  await Promise.all(
+    pendingSeats.map(async ({ seatCfg, adapter, entry, configuredModel, resolvedSeatCwd }) => {
+      try {
+        const mcpUrl = `http://${effectiveHost}:${actualPort}/mcp?seat=${encodeURIComponent(seatCfg.seatId)}&t=${token}`;
+        const mcpServers = [
+          {
+            type: "http" as const,
+            name: "orbit-mesh",
+            url: mcpUrl,
+            headers: [],
+          },
+        ];
 
-      const handle = await adapter.createSeat({
-        seatId: seatCfg.seatId,
-        harness: seatCfg.harness,
-        cwd: resolvedSeatCwd,
-        label: seatCfg.label,
-        model: configuredModel,
-        env: resolveEnvPaths(seatCfg.env, configDir),
-        role: seatCfg.role,
-        mcpServers,
-      });
-
-      entry.handle = handle;
-      entry.agentName = handle.agentInfo?.name;
-      entry.agentVersion = handle.agentInfo?.version;
-      entry.label = seatCfg.label;
-      entry.model = handle.agentInfo?.model || configuredModel;
-      entry.cwd = resolvedSeatCwd;
-      entry.capabilities = probedCaps.get(seatCfg.harness);
-
-      if (handle.pid) {
-        registerChild(journal.dir, {
-          pid: handle.pid,
-          command: seatCfg.harness,
-          seatId: seatCfg.seatId,
-          startedAt: new Date().toISOString(),
-        });
-      }
-
-      // F6-P3-1: use the shared alias table (same one as the web UI) so "DeepSeek Harness"
-      // matching harness "dsh" is not flagged as a mismatch in logs.
-      if (handle.agentInfo?.name && !agentNameMatchesHarness(handle.agentInfo.name, seatCfg.harness)) {
-        if (diagnostics) {
-          console.warn(
-            `[${seatCfg.harness}] Agent name "${handle.agentInfo.name}" differs from configured harness "${seatCfg.harness}"`
-          );
-        }
-      }
-
-      if (opts.logger !== false) {
-        console.log(`[${seatCfg.harness}] Seat ${seatCfg.seatId} created and registered (role: ${seatCfg.role})`);
-      }
-    } catch (err: any) {
-      if (diagnostics) {
-        console.warn(`[${seatCfg.harness}] Failed to create seat ${seatCfg.seatId}: ${err.message}; registered as offline`);
-      }
-      const existing = registry.get(seatCfg.seatId);
-      if (existing) {
-        existing.status = "offline";
-      } else {
-        registry.addSeat({
+        const handle = await adapter.createSeat({
           seatId: seatCfg.seatId,
           harness: seatCfg.harness,
+          cwd: resolvedSeatCwd,
+          label: seatCfg.label,
+          model: configuredModel,
+          env: resolveEnvPaths(seatCfg.env, configDir),
           role: seatCfg.role,
-          adapterId: seatCfg.harness,
-          handle: { spec: seatCfg, handleId: seatCfg.seatId },
-          status: "offline",
-          lastSeenAt: new Date().toISOString(),
+          mcpServers,
         });
+
+        entry.handle = handle;
+        entry.agentName = handle.agentInfo?.name;
+        entry.agentVersion = handle.agentInfo?.version;
+        entry.label = seatCfg.label;
+        entry.model = handle.agentInfo?.model || configuredModel;
+        entry.cwd = resolvedSeatCwd;
+        entry.capabilities = probedCaps.get(seatCfg.harness);
+
+        if (handle.pid) {
+          registerChild(journal.dir, {
+            pid: handle.pid,
+            command: seatCfg.harness,
+            seatId: seatCfg.seatId,
+            startedAt: new Date().toISOString(),
+          });
+        }
+
+        // F6-P3-1: use the shared alias table (same one as the web UI) so "DeepSeek Harness"
+        // matching harness "dsh" is not flagged as a mismatch in logs.
+        if (handle.agentInfo?.name && !agentNameMatchesHarness(handle.agentInfo.name, seatCfg.harness)) {
+          if (diagnostics) {
+            console.warn(
+              `[${seatCfg.harness}] Agent name "${handle.agentInfo.name}" differs from configured harness "${seatCfg.harness}"`
+            );
+          }
+        }
+
+        if (opts.logger !== false) {
+          console.log(`[${seatCfg.harness}] Seat ${seatCfg.seatId} created and registered (role: ${seatCfg.role})`);
+        }
+      } catch (err: any) {
+        if (diagnostics) {
+          console.warn(`[${seatCfg.harness}] Failed to create seat ${seatCfg.seatId}: ${err.message}; registered as offline`);
+        }
+        entry.status = "offline";
       }
-    }
-  }
+    })
+  );
 
   // Broadcast authoritative seat changes to EventBus
   const originalSetRole = registry.setRole.bind(registry);

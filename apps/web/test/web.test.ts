@@ -1,38 +1,40 @@
-import { describe, it, expect } from "vitest";
-import { AgentEventSchema } from "@orbit/protocol";
-import { singleHopScript } from "../src/scenes/single-hop.js";
-import { threeHopScript } from "../src/scenes/three-hop.js";
-import { failureScript } from "../src/scenes/failure.js";
+import fs from "node:fs";
+import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, it, expect, vi } from "vitest";
+import { ORBIT_CATALOG_ID, ORBIT_CONSOLE_SURFACE_ID } from "@orbit/a2ui";
+
+vi.mock("../src/a2ui/A2uiSurfaceCard.js", () => ({
+  A2uiSurfaceCard: () => null,
+}));
+
 import {
   initialStoreState,
   reduceEvent,
   reduceAction,
   parseReportFromText,
-  makePacket,
   type StoreState,
 } from "../src/state/reduce.js";
-import { FakeTransport } from "../src/transport/fake.js";
-import type { ServerFrame } from "../src/transport/types.js";
+import type { HarnessVisualInfo, SeatView } from "../src/transport/types.js";
+import { prepareChatTextForA2uiDisplay } from "../src/a2ui/streamUtils.js";
+import {
+  buildOrbitConsoleDataUpdateMessage,
+  buildOrbitConsoleInitMessages,
+} from "../src/a2ui/workspaceSurface.js";
+import {
+  CONTEXT_COMPACT_THRESHOLD,
+  selectActiveContextSummary,
+} from "../src/components/contextTelemetry.js";
+import type { OrbitWorkspaceContextValue } from "../src/a2ui/context.js";
+import { SeatFleetSection } from "../src/components/HarnessRail.js";
+import { SettingsDrawer } from "../src/components/SettingsDrawer.js";
+import { ChatPanel } from "../src/components/ChatPanel.js";
+import { ConfirmDialog, ToastStack } from "../src/components/FeedbackOverlay.js";
+import { A2UI_ICON_MAP, resolveA2uiLucideIcon } from "../src/a2ui/iconMap.js";
 
-describe("Web Prototype & Motion Contracts (D5)", () => {
-  it("D5 constraint: all events in the 3 scripted scenes strictly satisfy AgentEventSchema", () => {
-    // 1. Single hop
-    for (const step of singleHopScript) {
-      expect(AgentEventSchema.safeParse(step.event).success).toBe(true);
-    }
-
-    // 2. Three hop
-    for (const step of threeHopScript) {
-      expect(AgentEventSchema.safeParse(step.event).success).toBe(true);
-    }
-
-    // 3. Failure
-    for (const step of failureScript) {
-      expect(AgentEventSchema.safeParse(step.event).success).toBe(true);
-    }
-  });
-
-  it("reduceEvent correctly tracks 5 seat statuses from events without optimistic guessing", () => {
+describe("Orbit Mesh Group Chat Web Contracts", () => {
+  it("reduceEvent correctly tracks seat statuses from events without optimistic guessing", () => {
     let state: StoreState = {
       ...initialStoreState,
       seats: {
@@ -54,14 +56,12 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
       },
     };
 
-    // 1. seat.ready -> idle
     state = reduceEvent(state, {
       type: "seat.ready",
       seatId: "agent://codex/worker-1",
     });
     expect(state.seats["agent://codex/worker-1"]!.status).toBe("idle");
 
-    // 2. run.started -> working + dispatch packet
     state = reduceEvent(state, {
       type: "run.started",
       runId: "r1",
@@ -69,10 +69,7 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     });
     expect(state.seats["agent://codex/worker-1"]!.status).toBe("working");
     expect(state.tasks["tsk_1"]!.state).toBe("running");
-    expect(state.packets.length).toBe(1);
-    expect(state.packets[0]!.type).toBe("dispatch");
 
-    // 3. approval.requested -> waiting
     state = reduceEvent(state, {
       type: "approval.requested",
       runId: "r1",
@@ -83,7 +80,6 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     expect(state.seats["agent://codex/worker-1"]!.status).toBe("waiting");
     expect(state.activeApproval).toBeDefined();
 
-    // 4. run.finished (ok) -> idle + return packet
     state = reduceEvent(state, {
       type: "run.finished",
       runId: "r1",
@@ -93,7 +89,6 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     expect(state.tasks["tsk_1"]!.state).toBe("done");
     expect(state.activeApproval).toBeNull();
 
-    // 5. adapter.warn (acp.exit) -> offline
     state = reduceEvent(state, {
       type: "adapter.warn",
       code: "acp.exit",
@@ -102,78 +97,14 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     expect(state.seats["agent://codex/worker-1"]!.status).toBe("offline");
   });
 
-  it("FakeTransport drives frames with hello, snapshot, and strictly monotonic seq numbers", async () => {
-    const transport = new FakeTransport("single-hop");
-    const receivedFrames: ServerFrame[] = [];
-
-    transport.onFrame((frame) => {
-      receivedFrames.push(frame);
-    });
-
-    transport.connect();
-
-    // Immediate frames are hello and snapshot
-    expect(receivedFrames.length).toBeGreaterThanOrEqual(2);
-    expect(receivedFrames[0]!.type).toBe("hello");
-    expect(receivedFrames[0]!.seq).toBe(1);
-
-    expect(receivedFrames[1]!.type).toBe("snapshot");
-    expect(receivedFrames[1]!.seq).toBe(2);
-
-    transport.disconnect();
-  });
-
-  it("D5-0: prefers-reduced-motion media query is present in index.css", () => {
-    const fs = require("node:fs");
-    const path = require("node:path");
+  it("A2UI theme CSS defines a2ui.org dark/light variables and reduced-motion rules", () => {
     const css = fs.readFileSync(path.join(__dirname, "../src/index.css"), "utf8");
     expect(css).toContain("prefers-reduced-motion");
-    expect(css).toContain("scaleY");
-    // Ensure height reflow keyframes are replaced
-    expect(css).not.toContain("height: 12px");
-  });
-
-  it("D5-0: FakeTransport pauses on waitFor approval and resumes only when user responds", async () => {
-    const transport = new FakeTransport("failure");
-    const frames: ServerFrame[] = [];
-
-    transport.onFrame((f) => frames.push(f));
-    transport.connect();
-
-    // Wait 1.2s: approval.requested should be emitted, but script should PAUSE waiting for user
-    await new Promise((r) => setTimeout(r, 1200));
-
-    const approvalEvents = frames.filter(
-      (f) => f.type === "event" && f.payload.type === "approval.requested"
-    );
-    expect(approvalEvents.length).toBe(1);
-
-    // Ensure it did NOT automatically resolve or finish yet!
-    const finishedBeforeInput = frames.filter(
-      (f) => f.type === "event" && f.payload.type === "run.finished"
-    );
-    expect(finishedBeforeInput.length).toBe(0);
-
-    // User responds reject
-    transport.send({
-      v: 1,
-      type: "approval",
-      payload: { approvalId: "appr_wipe_disk", optionId: "reject" },
-    });
-
-    // Now it resumes and completes with cancelled + acp.exit
-    const finishedEvents = frames.filter(
-      (f) => f.type === "event" && f.payload.type === "run.finished"
-    );
-    expect(finishedEvents.length).toBe(1);
-    expect((finishedEvents[0]!.payload as any).status).toBe("cancelled");
-
-    const warnEvents = frames.filter(
-      (f) => f.type === "event" && f.payload.type === "adapter.warn"
-    );
-    expect(warnEvents.length).toBe(1);
-
-    transport.disconnect();
+    expect(css).toContain("--a2-bg: #131314");
+    expect(css).toContain('[data-theme="light"]');
+    expect(css).toContain("--a2-accent: #0b57d0");
+    expect(css).toContain("--a2ui-color-primary");
+    expect(css).not.toContain("orbit-glass-panel");
   });
 
   it("P0-1 & P0-2: reduceAction handles local user echo and authoritative frames immutably", () => {
@@ -182,20 +113,19 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
       seats: {
         "agent://claude-code/lead": {
           seatId: "agent://claude-code/lead",
-          harness: "claude-code" as any,
-          role: "lead" as any,
-          status: "idle" as any,
+          harness: "claude-code",
+          role: "lead",
+          status: "idle",
         },
         "agent://dsh/worker-1": {
           seatId: "agent://dsh/worker-1",
-          harness: "dsh" as any,
-          role: "worker" as any,
-          status: "idle" as any,
+          harness: "dsh",
+          role: "worker",
+          status: "idle",
         },
       },
     };
 
-    // 1. User sends message locally -> immediate echo + lead seat working + submitting state
     state = reduceAction(state, {
       kind: "local",
       message: {
@@ -213,7 +143,6 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     expect(state.activeRunStartedAt).toBeDefined();
     expect(state.seats["agent://claude-code/lead"]!.status).toBe("working");
 
-    // 2. Authoritative task frame arrives: running -> dispatch packet generated
     state = reduceAction(state, {
       kind: "frame",
       frame: {
@@ -232,13 +161,7 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
 
     expect(state.tasks["tsk_delegated"]!.state).toBe("running");
     expect(state.seats["agent://dsh/worker-1"]!.status).toBe("working");
-    expect(state.packets.length).toBe(2);
-    expect(state.packets[0]!.fromSeatId).toBe("agent://user/console");
-    expect(state.packets[1]!.fromSeatId).toBe("agent://claude-code/lead");
-    expect(state.packets[1]!.type).toBe("dispatch");
-    expect(state.packets[1]!.isCrossHarness).toBe(true);
 
-    // 3. Task frame arrives: done -> return packet generated + worker returns to idle
     state = reduceAction(state, {
       kind: "frame",
       frame: {
@@ -257,10 +180,7 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
 
     expect(state.tasks["tsk_delegated"]!.state).toBe("done");
     expect(state.seats["agent://dsh/worker-1"]!.status).toBe("idle");
-    const returnPkt = state.packets.find((p) => p.type === "return");
-    expect(returnPkt).toBeDefined();
 
-    // 4. text.delta arrives -> isSubmitting resets to false
     state = reduceAction(state, {
       kind: "frame",
       frame: {
@@ -294,7 +214,7 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
     expect(report.summary).toBe("All done");
   });
 
-  it("F2-2 & F2-3: worker stream routes to subThreads and never leaks raw text into main messages", () => {
+  it("group chat stream projects delegated worker and lead replies directly into main messages", () => {
     let state: StoreState = {
       ...initialStoreState,
       seats: {
@@ -302,16 +222,25 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
           seatId: "agent://claude-code/lead",
           harness: "claude-code",
           role: "lead",
+          label: "claude-lead",
           status: "idle",
         },
         "agent://dsh/worker-1": {
           seatId: "agent://dsh/worker-1",
           harness: "dsh",
           role: "worker",
+          label: "dsh-worker",
           status: "idle",
         },
       },
       tasks: {
+        tsk_root: {
+          taskId: "tsk_root",
+          from: "agent://user/console",
+          to: "agent://claude-code/lead",
+          goal: "count ts files",
+          state: "running",
+        },
         tsk_worker_count: {
           taskId: "tsk_worker_count",
           from: "agent://claude-code/lead",
@@ -323,7 +252,6 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
       },
     };
 
-    // 1. Worker run.started arrives
     state = reduceAction(state, {
       kind: "frame",
       frame: {
@@ -339,12 +267,9 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
       },
     });
 
-    // Main messages has delegation card, NOT raw output
-    expect(state.messages.length).toBe(1);
-    expect(state.messages[0]!.delegation).toBeDefined();
+    expect(state.messages).toHaveLength(1);
     expect(state.messages[0]!.delegation?.status).toBe("running");
 
-    // 2. Worker text.delta arrives
     state = reduceAction(state, {
       kind: "frame",
       frame: {
@@ -354,21 +279,17 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
         payload: {
           type: "text.delta",
           runId: "run_worker",
-          text: "Found 69 ts files (worker internal raw output)",
+          text: "Found 69 ts files",
         },
       },
     });
 
-    // F2-2 Hard Invariant: Main messages must still have ONLY the delegation card!
-    expect(state.messages.length).toBe(1);
-    expect(state.messages[0]!.text).toBeUndefined();
+    expect(state.messages).toHaveLength(2);
+    expect(state.messages[1]!.sender).toBe("dsh-worker");
+    expect(state.messages[1]!.senderSeatId).toBe("agent://dsh/worker-1");
+    expect(state.messages[1]!.replyToTaskId).toBe("tsk_root");
+    expect(state.messages[1]!.text).toContain("Found 69 ts files");
 
-    // Worker text routed to subThreads[taskId]!
-    expect(state.subThreads["tsk_worker_count"]).toBeDefined();
-    expect(state.subThreads["tsk_worker_count"]!.length).toBe(1);
-    expect(state.subThreads["tsk_worker_count"]![0]!.text).toContain("Found 69 ts files");
-
-    // 3. Worker finishes
     state = reduceAction(state, {
       kind: "frame",
       frame: {
@@ -383,216 +304,412 @@ describe("Web Prototype & Motion Contracts (D5)", () => {
       },
     });
 
-    // Delegation card transitions to done (waiting for lead review)
     expect(state.messages[0]!.delegation?.status).toBe("done");
-
-    // 4. Lead run starts and emits lead's final reviewed text
-    state = reduceAction(state, {
-      kind: "frame",
-      frame: {
-        v: 1,
-        type: "event",
-        seq: 13,
-        payload: {
-          type: "run.started",
-          runId: "run_lead",
-          taskId: "tsk_root",
-          seatId: "agent://claude-code/lead",
-        },
-      },
-    });
-
-    state = reduceAction(state, {
-      kind: "frame",
-      frame: {
-        v: 1,
-        type: "event",
-        seq: 14,
-        payload: {
-          type: "text.delta",
-          runId: "run_lead",
-          text: "经过对 dsh 回报的复核，仓库总计包含 69 个 ts 文件。",
-        },
-      },
-    });
-
-    // Now main messages has exactly 2 cards: delegation card + lead's reviewed text
-    expect(state.messages.length).toBe(2);
-    expect(state.messages[1]!.text).toContain("经过对 dsh 回报的复核");
+    // Root lead task is still running so isSubmitting stays true
+    expect(state.isSubmitting).toBe(true);
   });
 
-  it("F3-1 & F3-2 & F3-3: makePacket single factory enforces exact durations and long-arc for console", () => {
-    const seats = {
-      "agent://claude-code/lead": {
-        seatId: "agent://claude-code/lead",
-        harness: "claude-code" as any,
-        role: "lead" as any,
-        status: "idle" as any,
-      },
-      "agent://dsh/worker-1": {
-        seatId: "agent://dsh/worker-1",
-        harness: "dsh" as any,
-        role: "worker" as any,
-        status: "idle" as any,
-      },
-      "agent://claude-code/worker-2": {
-        seatId: "agent://claude-code/worker-2",
-        harness: "claude-code" as any,
-        role: "worker" as any,
-        status: "idle" as any,
-      },
+  it("A2UI streamUtils strips complete and streaming <a2ui> Express tags cleanly", () => {
+    const complete = prepareChatTextForA2uiDisplay(
+      'Done:\n<a2ui>\nsurface("demo")\nroot = Text("Hi", "body")\n</a2ui>\nNext step ready.',
+    );
+    expect(complete.hasStreamingA2uiBlock).toBe(false);
+    expect(complete.displayText).toBe("Done:\n\nNext step ready.");
+
+    const partial = prepareChatTextForA2uiDisplay(
+      'Rendering card...\n<a2ui>\nsurface("live")\nt = Text("Partial',
+    );
+    expect(partial.hasStreamingA2uiBlock).toBe(true);
+    expect(partial.displayText).toBe("Rendering card...");
+  });
+
+  it("Orbit Console A2UI workspace surface builds valid v1.0 createSurface & updateDataModel envelopes", () => {
+    const init = buildOrbitConsoleInitMessages({
+      theme: "dark",
+      isTauri: false,
+      connectionState: "connected",
+      activeSessionId: "sess_group",
+      busy: false,
+    });
+    expect(init).toHaveLength(1);
+    expect(init[0]!.version).toBe("1.0");
+    expect((init[0] as any).createSurface?.surfaceId).toBe(ORBIT_CONSOLE_SURFACE_ID);
+    expect((init[0] as any).createSurface?.catalogId).toBe(ORBIT_CATALOG_ID);
+
+    const delta = buildOrbitConsoleDataUpdateMessage({
+      theme: "light",
+      connectionState: "connected",
+      activeSessionId: "sess_2",
+      workspace: "/tmp/repo",
+      busy: true,
+      showNewSession: false,
+      showSettings: true,
+      hasApproval: false,
+    });
+    expect((delta as any).updateDataModel?.surfaceId).toBe(ORBIT_CONSOLE_SURFACE_ID);
+    expect((delta as any).updateDataModel?.value.ui.theme).toBe("light");
+
+    const serializedComponents = JSON.stringify((init[0] as any).createSurface?.components ?? []);
+    expect(serializedComponents).not.toContain('"path":');
+    expect(serializedComponents).toContain('"@path":"/ui/showSettings"');
+    expect(serializedComponents).toContain('"@path":"/ui/showNewSession"');
+    expect(serializedComponents).toContain('"@path":"/ui/busy"');
+    expect(serializedComponents).toContain("OrbitMemberRail");
+  });
+
+  it("contains zero literal Unicode emojis across apps/ and packages/ source files", () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../../..");
+    const skipDirs = new Set([
+      "node_modules",
+      ".npm-cache",
+      "dist",
+      "target",
+      ".git",
+      ".dsh-home",
+      ".claude-home",
+      ".codex-home",
+      "build",
+      "playwright-report",
+    ]);
+    const emojiRe = /[\p{Extended_Pictographic}\u2600-\u27BF\uFE0F]/u;
+    const hits: string[] = [];
+
+    const walk = (dir: string) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (skipDirs.has(ent.name)) continue;
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|tsx|js|jsx|rs|html|css)$/.test(ent.name)) {
+          const content = fs.readFileSync(full, "utf8");
+          if (emojiRe.test(content)) {
+            hits.push(path.relative(repoRoot, full));
+          }
+        }
+      }
     };
 
-    // 1. console -> lead: 600ms long arc
-    const pktConsole = makePacket(
-      "agent://user/console",
-      "agent://claude-code/lead",
-      "dispatch",
-      seats,
-      "t_console"
-    );
-    expect(pktConsole.durationMs).toBe(600);
-    expect(pktConsole.isCrossHarness).toBe(true);
-
-    // 2. cross-harness dispatch: 720ms
-    const pktCrossDispatch = makePacket(
-      "agent://claude-code/lead",
-      "agent://dsh/worker-1",
-      "dispatch",
-      seats,
-      "t_cross"
-    );
-    expect(pktCrossDispatch.durationMs).toBe(720);
-    expect(pktCrossDispatch.isCrossHarness).toBe(true);
-
-    // 3. same-harness dispatch: 480ms
-    const pktSameDispatch = makePacket(
-      "agent://claude-code/lead",
-      "agent://claude-code/worker-2",
-      "dispatch",
-      seats,
-      "t_same"
-    );
-    expect(pktSameDispatch.durationMs).toBe(480);
-    expect(pktSameDispatch.isCrossHarness).toBe(false);
-
-    // 4. cross-harness return: 640ms
-    const pktCrossReturn = makePacket(
-      "agent://dsh/worker-1",
-      "agent://claude-code/lead",
-      "return",
-      seats,
-      "t_return"
-    );
-    expect(pktCrossReturn.durationMs).toBe(640);
-    expect(pktCrossReturn.type).toBe("return");
-    expect(pktCrossReturn.color).toBe("#06B6D4");
+    walk(path.join(repoRoot, "apps"));
+    walk(path.join(repoRoot, "packages"));
+    expect(hits).toEqual([]);
   });
 
-  it("F3-7: unknown seatId defaults to isLead: false to prevent leaking to main messages", () => {
+  it("computes context threshold summary cleanly and triggers Compact prompt at >= 75%", () => {
+    const under = selectActiveContextSummary({
+      "agent://claude-code/lead": {
+        seatId: "agent://claude-code/lead",
+        harness: "claude-code",
+        role: "lead",
+        status: "idle",
+        contextUsed: 100_000,
+        contextSize: 200_000,
+      },
+    });
+    expect(CONTEXT_COMPACT_THRESHOLD).toBe(0.75);
+    expect(under.percent).toBe(50);
+    expect(under.needsCompact).toBe(false);
+    expect(under.nearCritical).toBe(false);
+
+    const over = selectActiveContextSummary({
+      "agent://claude-code/lead": {
+        seatId: "agent://claude-code/lead",
+        harness: "claude-code",
+        role: "lead",
+        status: "idle",
+        contextUsed: 156_000,
+        contextSize: 200_000,
+      },
+    });
+    expect(over.percent).toBe(78);
+    expect(over.needsCompact).toBe(true);
+    expect(over.nearCritical).toBe(false);
+  });
+
+  it("projects disabled seat state immutably and renders GroupMemberPanel & SettingsDrawer", () => {
+    type WorkspaceDisableFields = Pick<
+      OrbitWorkspaceContextValue,
+      | "harnessesInfo"
+      | "onToggleSeatDisabled"
+      | "onToggleHarnessDisabled"
+      | "onRefreshHarnesses"
+    >;
+
+    const leadSeat: SeatView = {
+      seatId: "agent://codex/lead",
+      harness: "codex",
+      role: "lead",
+      label: "codex-lead",
+      status: "idle",
+      disabled: true,
+    };
+    const workerSeat: SeatView = {
+      seatId: "agent://hermes/quaran",
+      harness: "hermes",
+      role: "worker",
+      label: "hermes-worker",
+      status: "idle",
+      disabled: false,
+    };
+
+    let state = reduceAction(initialStoreState, {
+      kind: "frame",
+      frame: {
+        v: 1,
+        seq: 2,
+        type: "snapshot",
+        payload: {
+          seats: [leadSeat, workerSeat],
+          tasks: [],
+          lastSeq: 2,
+        },
+      },
+    });
+
+    expect(state.seats["agent://codex/lead"]?.disabled).toBe(true);
+    expect(state.seats["agent://hermes/quaran"]?.disabled).toBe(false);
+
+    const harnesses: HarnessVisualInfo[] = [
+      { id: "codex", name: "Codex", configured: true, status: "ok", disabled: false },
+      { id: "hermes", name: "Hermes", configured: true, status: "ok", disabled: true },
+    ];
+
+    const workspaceFields: WorkspaceDisableFields = {
+      harnessesInfo: harnesses,
+      onToggleSeatDisabled: async () => {},
+      onToggleHarnessDisabled: async () => {},
+      onRefreshHarnesses: async () => {},
+    };
+    expect(workspaceFields.harnessesInfo).toHaveLength(2);
+
+    const fleetHtml = renderToStaticMarkup(
+      React.createElement(SeatFleetSection, {
+        seats: state.seats,
+        availableHarnesses: ["codex", "hermes"],
+        harnessesInfo: harnesses,
+        onToggleSeatDisabled: async () => {},
+        onMentionSeat: () => {},
+      }),
+    );
+    expect(fleetHtml).toContain('data-testid="lead-disabled-banner"');
+    expect(fleetHtml).toContain("已禁止");
+    expect(fleetHtml).toContain('data-testid="toggle-seat-disabled-agent://codex/lead"');
+    expect(fleetHtml).toContain('data-testid="mention-seat-agent://hermes/quaran"');
+
+    const drawerHtml = renderToStaticMarkup(
+      React.createElement(SettingsDrawer, {
+        isOpen: true,
+        onClose: () => {},
+        seats: state.seats,
+        harnessesInfo: harnesses,
+        onToggleHarnessDisabled: async () => {},
+      }),
+    );
+    expect(drawerHtml).toContain('aria-label="关闭设置"');
+    expect(drawerHtml).toContain("已禁用");
+    expect(drawerHtml).toContain("启用 Harness");
+    expect(drawerHtml).toContain("禁止使用");
+  });
+
+  it("renders group member avatars, @mention highlights, recall/edit actions, and unlocked composer while busy", () => {
+    const seats: Record<string, SeatView> = {
+      "agent://claude-code/lead": {
+        seatId: "agent://claude-code/lead",
+        harness: "claude-code",
+        role: "lead",
+        label: "claude-lead",
+        status: "working",
+        model: "claude-sonnet-5-5",
+      },
+      "agent://codex/worker-1": {
+        seatId: "agent://codex/worker-1",
+        harness: "codex",
+        role: "worker",
+        label: "codex-worker",
+        status: "idle",
+      },
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(ChatPanel, {
+        messages: [
+          {
+            id: "u_msg_1",
+            clientMsgId: "c_1",
+            sender: "You",
+            channel: "user",
+            text: "@codex-worker 请帮我重构渲染层",
+            edited: true,
+            timestamp: "10:00:00",
+          },
+          {
+            id: "a_msg_1",
+            sender: "codex-worker",
+            senderSeatId: "agent://codex/worker-1",
+            senderRole: "worker",
+            senderHarness: "codex",
+            replyToTaskId: "tsk_root",
+            channel: "assistant",
+            text: "已完成重构建议。",
+            timestamp: "10:00:10",
+          },
+          {
+            id: "recalled_u_msg_2",
+            sender: "System",
+            channel: "system",
+            text: "已撤回一条消息",
+            recalled: { messageId: "u_msg_2", originalText: "需要重新编辑的内容" },
+            timestamp: "10:01:00",
+          },
+        ],
+        onSendMessage: () => {},
+        onCancel: () => {},
+        onRecallMessage: () => {},
+        onEditMessage: () => {},
+        onRestoreDraft: () => {},
+        isSubmitting: true,
+        seats,
+        lastWarning: { code: "acp.stderr", message: "API Error: 429 rate limit", timestamp: "10:01:05" },
+      }),
+    );
+
+    expect(html).toContain('data-testid="msg-edit-btn"');
+    expect(html).toContain('data-testid="msg-recall-btn"');
+    expect(html).toContain('data-testid="msg-edited-badge"');
+    expect(html).toContain("已编辑");
+    expect(html).toContain('data-testid="chat-bubble-recalled"');
+    expect(html).toContain('data-testid="recalled-reedit-btn"');
+    expect(html).toContain("已撤回一条消息");
+    expect(html).toContain('data-testid="thinking-warning-banner"');
+    expect(html).toContain("429 rate limit");
+    expect(html).toContain("codex-worker");
+    expect(html).toContain("受 Leader 委派");
+    // Composer textarea is NOT disabled even while isSubmitting is true
+    expect(html).toContain('id="composer-input"');
+    expect(html).not.toMatch(/<textarea[^>]*id="composer-input"[^>]*disabled/);
+  });
+
+  it("removes seat on seat.removed frame, renders ToastStack/ConfirmDialog, and uses zero native alert/confirm", () => {
     let state: StoreState = {
       ...initialStoreState,
-      seats: {},
-      tasks: {},
+      seats: {
+        "agent://codex/worker-1": {
+          seatId: "agent://codex/worker-1",
+          harness: "codex",
+          role: "worker",
+          label: "codex-worker",
+          status: "idle",
+        },
+      },
     };
 
-    // Unknown seat runs -> starts run
     state = reduceAction(state, {
       kind: "frame",
       frame: {
         v: 1,
-        type: "event",
-        seq: 1,
-        payload: {
-          type: "run.started",
-          runId: "run_unknown",
-          taskId: "tsk_unknown",
-          seatId: "agent://mystery/seat-1",
-        },
+        seq: 5,
+        type: "seat.removed",
+        payload: { seatId: "agent://codex/worker-1" },
       },
     });
+    expect(state.seats["agent://codex/worker-1"]).toBeUndefined();
 
-    // Unknown seat outputs text
-    state = reduceAction(state, {
-      kind: "frame",
-      frame: {
-        v: 1,
-        type: "event",
-        seq: 2,
-        payload: {
-          type: "text.delta",
-          runId: "run_unknown",
-          text: "secret internal output",
+    const toastHtml = renderToStaticMarkup(
+      React.createElement(ToastStack, {
+        toasts: [
+          { id: "t1", type: "success", message: "已将 codex-worker 移出群聊" },
+          { id: "t2", type: "error", message: "成员正在执行任务" },
+        ],
+        onDismiss: () => {},
+      }),
+    );
+    expect(toastHtml).toContain("已将 codex-worker 移出群聊");
+    expect(toastHtml).toContain("成员正在执行任务");
+
+    const confirmHtml = renderToStaticMarkup(
+      React.createElement(ConfirmDialog, {
+        options: {
+          title: "移出群聊成员",
+          description: "确认移出吗？",
+          confirmText: "移出群聊",
+          tone: "danger",
         },
-      },
-    });
+        onResolve: () => {},
+      }),
+    );
+    expect(confirmHtml).toContain('data-testid="confirm-dialog"');
+    expect(confirmHtml).toContain('data-testid="confirm-dialog-confirm"');
+    expect(confirmHtml).toContain("移出群聊成员");
 
-    // Hard Invariant: must NOT leak into main messages!
-    const leaked = state.messages.some((m) => m.text?.includes("secret internal output"));
-    expect(leaked).toBe(false);
-
-    // Routed safely to subThreads
-    expect(state.subThreads["tsk_unknown"]?.[0]?.text).toContain("secret internal output");
-  });
-
-  it("F3-2 Regression Guard: 25ms time sampling captures >= 20 active flight frames", () => {
-    const seats = {
-      "agent://claude-code/lead": {
-        seatId: "agent://claude-code/lead",
-        harness: "claude-code" as any,
-        role: "lead" as any,
-        status: "idle" as any,
-      },
-      "agent://dsh/worker-1": {
-        seatId: "agent://dsh/worker-1",
-        harness: "dsh" as any,
-        role: "worker" as any,
-        status: "idle" as any,
-      },
+    // Verify zero native alert( or confirm( across apps/web/src/
+    const srcRoot = path.resolve(import.meta.dirname, "../src");
+    const nativeCalls: string[] = [];
+    const walk = (dir: string) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|tsx)$/.test(ent.name)) {
+          const code = fs.readFileSync(full, "utf8");
+          if (/(?:^|[^\w.])(?:alert|confirm)\s*\(/.test(code)) {
+            nativeCalls.push(path.relative(srcRoot, full));
+          }
+        }
+      }
     };
-
-    // 1. Dispatch flight (720ms)
-    const pktDispatch = makePacket(
-      "agent://claude-code/lead",
-      "agent://dsh/worker-1",
-      "dispatch",
-      seats,
-      "t_test_sample"
-    );
-
-    let activeSamplesCount = 0;
-    const sampleIntervalMs = 25;
-    const totalSimulateMs = 1200;
-
-    for (let elapsed = 0; elapsed <= totalSimulateMs; elapsed += sampleIntervalMs) {
-      // Simulate PacketLayer active window: 0 <= elapsed <= durationMs
-      const isPlaneActive = elapsed >= 0 && elapsed <= pktDispatch.durationMs;
-      if (isPlaneActive) {
-        activeSamplesCount++;
-      }
-    }
-
-    // Must capture at least 20 consecutive 25ms samples (prevents regression to 240ms)
-    expect(activeSamplesCount).toBeGreaterThanOrEqual(20);
-    expect(pktDispatch.durationMs / sampleIntervalMs).toBeGreaterThanOrEqual(24);
-
-    // 2. Console -> Lead flight (600ms)
-    const pktConsole = makePacket(
-      "agent://user/console",
-      "agent://claude-code/lead",
-      "dispatch",
-      seats,
-      "t_test_console"
-    );
-
-    let consoleSamples = 0;
-    for (let elapsed = 0; elapsed <= totalSimulateMs; elapsed += sampleIntervalMs) {
-      if (elapsed >= 0 && elapsed <= pktConsole.durationMs) {
-        consoleSamples++;
-      }
-    }
-
-    expect(consoleSamples).toBeGreaterThanOrEqual(20);
+    walk(srcRoot);
+    expect(nativeCalls).toEqual([]);
   });
 
+  it("extracts report blocks from ```json or bare fences, keeps A2UI CSS unlayered, and maps Icon via Lucide", () => {
+    const jsonFenceText = [
+      "下面是一个使用 A2UI 卡片组件输出的示例：",
+      "",
+      "```json",
+      '{"status":"done","summary":"已输出示例卡片","evidence":["surface:example-card"],"artifacts":[],"openQuestions":[],"nextSuggestions":[]}',
+      "```",
+    ].join("\n");
+    const parsedJson = parseReportFromText(jsonFenceText);
+    expect(parsedJson.cleanText).toBe("下面是一个使用 A2UI 卡片组件输出的示例：");
+    expect(parsedJson.report?.status).toBe("done");
+    expect(parsedJson.report?.summary).toBe("已输出示例卡片");
+
+    const bareFenceText = [
+      "完成：",
+      "",
+      "```",
+      '{"status":"partial","summary":"部分完成","evidence":["log.txt"]}',
+      "```",
+    ].join("\n");
+    const parsedBare = parseReportFromText(bareFenceText);
+    expect(parsedBare.cleanText).toBe("完成：");
+    expect(parsedBare.report?.status).toBe("partial");
+
+    // Non-report JSON code blocks must remain intact
+    const normalJsonText = '示例配置：\n```json\n{"name":"orbit","port":8787}\n```';
+    const parsedNormal = parseReportFromText(normalJsonText);
+    expect(parsedNormal.report).toBeUndefined();
+    expect(parsedNormal.cleanText).toBe(normalJsonText);
+
+    // A2UI token bridge and .a2ui-embedded-surface rules must live outside @layer base
+    const css = fs.readFileSync(path.join(__dirname, "../src/index.css"), "utf8");
+    const afterBaseIdx = css.indexOf("--a2ui-color-primary");
+    const baseIdx = css.indexOf("@layer base");
+    expect(afterBaseIdx).toBeGreaterThan(baseIdx);
+    expect(css).toContain("--a2ui-card-margin: 0;");
+    expect(css).toContain("--a2ui-button-margin: 0;");
+    expect(css).toContain(".a2ui-embedded-surface");
+    expect(css).toContain(".a2ui-embedded-surface .a2ui-text table");
+    expect(css).toContain(".a2ui-embedded-surface .a2ui-text th");
+    expect(css).toContain(".a2ui-embedded-surface a2ui-basic-row");
+
+    // Custom Lucide-backed Icon component in orbitBasicCatalog & iconMap
+    const catalogSrc = fs.readFileSync(path.join(__dirname, "../src/a2ui/orbitBasicCatalog.tsx"), "utf8");
+    const surfaceCardSrc = fs.readFileSync(path.join(__dirname, "../src/a2ui/A2uiSurfaceCard.tsx"), "utf8");
+    expect(catalogSrc).toContain("OrbitA2uiIconImpl");
+    expect(catalogSrc).toContain('comp.name === "Icon"');
+    expect(surfaceCardSrc).toContain("orbitBasicCatalog");
+    expect(Object.keys(A2UI_ICON_MAP).length).toBeGreaterThanOrEqual(55);
+    expect(resolveA2uiLucideIcon("info")).toBeDefined();
+    expect(resolveA2uiLucideIcon("refresh")).toBeDefined();
+    expect(resolveA2uiLucideIcon("calendarToday")).toBeDefined();
+  });
 });

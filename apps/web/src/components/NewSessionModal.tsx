@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { X, Folder, FolderOpen, ChevronUp, ArrowUp, Check, CircleCheck, MessageSquarePlus } from "lucide-react";
+import {
+  X,
+  Folder,
+  FolderOpen,
+  ChevronUp,
+  ArrowUp,
+  Check,
+  CircleCheck,
+  XCircle,
+  MessageSquarePlus,
+} from "lucide-react";
 import { Icon } from "./Icon.js";
 import type { SessionMeta } from "@orbit/protocol";
 
@@ -172,30 +182,53 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/30 backdrop-blur-[2px] transition-opacity"
+        className="fixed inset-0 bg-black/50 backdrop-blur-[3px] transition-opacity"
         onClick={onClose}
       />
 
       {/* Modal Dialog */}
-      <div className="relative w-full max-w-lg bg-white border border-[#17191c] rounded-[6px] shadow-2xl p-6 z-10 animate-scaleUp text-[#17191c]">
+      <div
+        className="relative w-full max-w-lg border rounded-2xl p-6 z-10 animate-scaleUp"
+        style={{
+          background: "var(--a2-surface)",
+          borderColor: "var(--a2-border-strong)",
+          color: "var(--a2-text)",
+          boxShadow: "var(--a2-shadow-lg)",
+        }}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-[#d8dbdf] mb-4">
+        <div
+          className="flex items-center justify-between pb-4 border-b mb-4"
+          style={{ borderColor: "var(--a2-border)" }}
+        >
           <div className="flex items-center gap-2">
-            <Icon icon={MessageSquarePlus} size={14} className="text-[#17191c]" />
-            <h2 className="text-sm font-semibold uppercase tracking-wider font-mono text-[#17191c]">
+            <Icon icon={MessageSquarePlus} size={15} className="text-[var(--a2-accent)]" />
+            <h2
+              className="text-sm font-semibold uppercase tracking-wider font-mono"
+              style={{ color: "var(--a2-text)" }}
+            >
               新建会话与工作区
             </h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded text-[#6b7280] hover:text-[#17191c] hover:bg-[#eceef0] transition-colors cursor-pointer text-sm"
+            className="p-1.5 rounded-full transition-colors cursor-pointer text-sm"
+            style={{ color: "var(--a2-text-muted)" }}
           >
-            <Icon icon={X} size={13} />
+            <Icon icon={X} size={14} />
           </button>
         </div>
 
         {errorMsg && (
-          <div className="mb-4 p-3 rounded-[4px] bg-[#fef2f2] border border-[#fecaca] text-[#b91c1c] text-xs font-mono">
+          <div
+            className="mb-4 p-3 rounded-xl border text-xs font-mono"
+            style={{
+              background: "var(--a2-danger-soft)",
+              borderColor: "var(--a2-danger)",
+              color: "var(--a2-danger)",
+            }}
+          >
             {errorMsg}
           </div>
         )}
@@ -203,7 +236,10 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Title */}
           <div>
-            <label className="text-[11px] font-mono uppercase tracking-wide text-[#43484f] block mb-1.5 font-medium">
+            <label
+              className="text-[11px] font-mono uppercase tracking-wide block mb-1.5 font-medium"
+              style={{ color: "var(--a2-text-secondary)" }}
+            >
               会话名称 (可选)
             </label>
             <input
@@ -211,17 +247,25 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="默认从首条指令生成（如：重构网络层）"
-              className="w-full bg-[#f6f7f8] border border-[#d8dbdf] rounded-[4px] px-3 py-2 text-xs text-[#17191c] focus:outline-none focus:border-[#17191c] focus:bg-white transition-colors"
+              className="w-full border rounded-xl px-3.5 py-2 text-xs focus:outline-none transition-colors"
+              style={{
+                background: "var(--a2-surface-subtle)",
+                borderColor: "var(--a2-border-strong)",
+                color: "var(--a2-text)",
+              }}
             />
           </div>
 
           {/* Workspace directory */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-[11px] font-mono uppercase tracking-wide text-[#43484f] font-medium">
+              <label
+                className="text-[11px] font-mono uppercase tracking-wide font-medium"
+                style={{ color: "var(--a2-text-secondary)" }}
+              >
                 工作区目录 (Workspace Path)
               </label>
-              <span className="text-[10px] font-mono text-[#6b7280]">
+              <span className="text-[10px] font-mono" style={{ color: "var(--a2-text-muted)" }}>
                 必须是本地绝对路径
               </span>
             </div>
@@ -235,59 +279,112 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                   setValidationResult(null);
                 }}
                 placeholder="/Users/username/Projects/my-repo"
-                className="flex-1 bg-[#f6f7f8] border border-[#d8dbdf] rounded-[4px] px-3 py-2 text-xs font-mono text-[#17191c] focus:outline-none focus:border-[#17191c] focus:bg-white transition-colors"
+                className="flex-1 border rounded-xl px-3.5 py-2 text-xs font-mono focus:outline-none transition-colors"
+                style={{
+                  background: "var(--a2-surface-subtle)",
+                  borderColor: "var(--a2-border-strong)",
+                  color: "var(--a2-text)",
+                }}
               />
               <button
                 type="button"
                 onClick={handleOpenBrowser}
-                className={`px-3 py-2 rounded-[4px] border text-xs font-mono transition-colors cursor-pointer ${
+                className="px-3 py-2 rounded-xl border text-xs font-mono transition-colors cursor-pointer"
+                style={
                   isBrowsing
-                    ? "bg-[#17191c] text-white border-[#17191c]"
-                    : "bg-[#eceef0] hover:bg-[#e2e4e7] border-[#d8dbdf] text-[#17191c]"
-                }`}
+                    ? {
+                        background: "var(--a2-accent)",
+                        borderColor: "var(--a2-accent)",
+                        color: "var(--a2ui-color-on-primary)",
+                      }
+                    : {
+                        background: "var(--a2-surface-raised)",
+                        borderColor: "var(--a2-border-strong)",
+                        color: "var(--a2-text)",
+                      }
+                }
                 title="打开目录浏览选择器"
               >
-                {isBrowsing ? <><Icon icon={ChevronUp} size={11} className="inline mr-1" />收起</> : <><Icon icon={FolderOpen} size={11} className="inline mr-1" />浏览</>}
+                {isBrowsing ? (
+                  <>
+                    <Icon icon={ChevronUp} size={11} className="inline mr-1" />
+                    收起
+                  </>
+                ) : (
+                  <>
+                    <Icon icon={FolderOpen} size={11} className="inline mr-1" />
+                    浏览
+                  </>
+                )}
               </button>
               <button
                 type="button"
                 onClick={() => validateWorkspace(workspace)}
                 disabled={isValidating || !workspace.trim()}
-                className="px-3 py-2 rounded-[4px] bg-[#eceef0] hover:bg-[#e2e4e7] border border-[#d8dbdf] text-xs font-mono text-[#17191c] transition-colors cursor-pointer disabled:opacity-50"
+                className="px-3 py-2 rounded-xl border text-xs font-mono transition-colors cursor-pointer disabled:opacity-50"
+                style={{
+                  background: "var(--a2-surface-raised)",
+                  borderColor: "var(--a2-border-strong)",
+                  color: "var(--a2-text)",
+                }}
               >
                 {isValidating ? "检查中…" : "校验"}
               </button>
             </div>
 
-            {/* F4-#5: Visual Directory Browser Pane */}
+            {/* Visual Directory Browser Pane */}
             {isBrowsing && (
-              <div className="mt-2.5 p-3 rounded-[4px] bg-[#f6f7f8] border border-[#d8dbdf] space-y-2 animate-fadeIn">
-                <div className="flex items-center justify-between text-xs font-mono pb-2 border-b border-[#d8dbdf]">
-                  <div className="flex items-center gap-1.5 truncate max-w-[320px]">
-                    <span className="text-[#6b7280]">当前位置:</span>
-                    <span className="font-medium text-[#17191c] truncate" title={browseData?.path}>
+              <div
+                className="mt-2.5 p-3 rounded-xl border space-y-2 animate-fadeIn"
+                style={{
+                  background: "var(--a2-surface-subtle)",
+                  borderColor: "var(--a2-border-strong)",
+                }}
+              >
+                <div
+                  className="flex items-center justify-between text-xs font-mono pb-2 border-b"
+                  style={{ borderColor: "var(--a2-border)" }}
+                >
+                  <div className="flex items-center gap-1.5 truncate max-w-[300px]">
+                    <span style={{ color: "var(--a2-text-muted)" }}>当前位置:</span>
+                    <span
+                      className="font-medium truncate"
+                      style={{ color: "var(--a2-text)" }}
+                      title={browseData?.path}
+                    >
                       {browseData?.path || "加载中…"}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {browseData?.parent && (
                       <button
                         type="button"
                         onClick={() => loadDirectory(browseData.parent!)}
-                        className="px-2 py-0.5 rounded bg-white hover:bg-[#e2e4e7] border border-[#d8dbdf] text-[10.5px] cursor-pointer"
+                        className="px-2.5 py-0.5 rounded-full border text-[10.5px] cursor-pointer"
+                        style={{
+                          background: "var(--a2-surface)",
+                          borderColor: "var(--a2-border-strong)",
+                          color: "var(--a2-text)",
+                        }}
                         title="返回上一级目录"
                       >
-                        <Icon icon={ArrowUp} size={10} className="inline mr-1" />上一级
+                        <Icon icon={ArrowUp} size={10} className="inline mr-1" />
+                        上一级
                       </button>
                     )}
                     {browseData?.path && (
                       <button
                         type="button"
                         onClick={() => handleSelectBrowsedDir(browseData.path)}
-                        className="px-2 py-0.5 rounded bg-[#17191c] hover:bg-[#2a2e33] text-white text-[10.5px] font-medium cursor-pointer"
+                        className="px-2.5 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer"
+                        style={{
+                          background: "var(--a2-accent)",
+                          color: "var(--a2ui-color-on-primary)",
+                        }}
                       >
-                        <Icon icon={Check} size={10} className="inline mr-1" />选定此目录
+                        <Icon icon={Check} size={10} className="inline mr-1" />
+                        选定此目录
                       </button>
                     )}
                   </div>
@@ -295,11 +392,17 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
 
                 <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
                   {isBrowseLoading ? (
-                    <div className="py-4 text-center text-xs font-mono text-[#6b7280]">
+                    <div
+                      className="py-4 text-center text-xs font-mono"
+                      style={{ color: "var(--a2-text-muted)" }}
+                    >
                       读取目录列表中…
                     </div>
                   ) : browseData?.dirs.length === 0 ? (
-                    <div className="py-4 text-center text-xs font-mono text-[#6b7280]">
+                    <div
+                      className="py-4 text-center text-xs font-mono"
+                      style={{ color: "var(--a2-text-muted)" }}
+                    >
                       此目录下无子文件夹
                     </div>
                   ) : (
@@ -307,21 +410,27 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                       {browseData?.dirs.map((dir) => (
                         <div
                           key={dir.path}
-                          className="flex items-center justify-between p-1.5 rounded bg-white hover:bg-[#eceef0] border border-[#d8dbdf] text-xs font-mono group"
+                          className="flex items-center justify-between p-1.5 rounded-lg border text-xs font-mono group"
+                          style={{
+                            background: "var(--a2-surface)",
+                            borderColor: "var(--a2-border)",
+                            color: "var(--a2-text)",
+                          }}
                         >
                           <button
                             type="button"
                             onClick={() => loadDirectory(dir.path)}
-                            className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer hover:text-[#0e7569]"
+                            className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer"
                             title={dir.path}
                           >
-                            <Icon icon={Folder} size={12} className="text-[#b45309]" />
+                            <Icon icon={Folder} size={12} className="text-[var(--a2-amber)]" />
                             <span className="truncate">{dir.name}</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSelectBrowsedDir(dir.path)}
-                            className="opacity-0 group-hover:opacity-100 text-[9.5px] text-[#0e7569] font-medium ml-1 cursor-pointer hover:underline"
+                            className="opacity-0 group-hover:opacity-100 text-[9.5px] font-medium ml-1 cursor-pointer hover:underline"
+                            style={{ color: "var(--a2-accent)" }}
                           >
                             选择
                           </button>
@@ -337,17 +446,42 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
             {validationResult && (
               <div className="mt-2 flex items-center gap-2 text-xs font-mono">
                 {validationResult.ok ? (
-                  <span className="text-[#15803d] flex items-center gap-1.5 bg-[#dcfce7] px-2 py-0.5 rounded border border-[#bbf7d0]">
-                    <span className="inline-flex items-center gap-1"><Icon icon={CircleCheck} size={11} />目录有效</span>
+                  <span
+                    className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border"
+                    style={{
+                      background: "var(--a2-emerald-soft)",
+                      borderColor: "var(--a2-emerald)",
+                      color: "var(--a2-emerald)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <Icon icon={CircleCheck} size={11} />
+                      目录有效
+                    </span>
                     {validationResult.isGitRepo && (
-                      <span className="text-[10px] bg-white px-1.5 py-0.2 rounded border border-[#86efac] text-[#0e7569]">
+                      <span
+                        className="text-[10px] px-1.5 py-0.5 rounded-full border"
+                        style={{
+                          background: "var(--a2-surface)",
+                          borderColor: "var(--a2-emerald)",
+                          color: "var(--a2-emerald)",
+                        }}
+                      >
                         Git 仓库
                       </span>
                     )}
                   </span>
                 ) : (
-                  <span className="text-[#b91c1c] bg-[#fee2e2] px-2 py-0.5 rounded border border-[#fecaca]">
-                    ✗ {validationResult.error || "路径无效"}
+                  <span
+                    className="px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1"
+                    style={{
+                      background: "var(--a2-danger-soft)",
+                      borderColor: "var(--a2-danger)",
+                      color: "var(--a2-danger)",
+                    }}
+                  >
+                    <Icon icon={XCircle} size={11} />
+                    <span>{validationResult.error || "路径无效"}</span>
                   </span>
                 )}
               </div>
@@ -356,7 +490,10 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
             {/* Recent Workspaces Chips */}
             {recentWorkspaces.length > 0 && (
               <div className="mt-2.5">
-                <span className="text-[10px] font-mono text-[#6b7280] block mb-1">
+                <span
+                  className="text-[10px] font-mono block mb-1"
+                  style={{ color: "var(--a2-text-muted)" }}
+                >
                   最近使用的工作区:
                 </span>
                 <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
@@ -368,10 +505,16 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                         setWorkspace(p);
                         validateWorkspace(p);
                       }}
-                      className="px-2 py-0.5 text-[10px] font-mono rounded bg-[#f2f3f4] hover:bg-[#e2e4e7] border border-[#d8dbdf] text-[#43484f] max-w-[200px] truncate cursor-pointer"
+                      className="px-2.5 py-0.5 text-[10px] font-mono rounded-full border max-w-[200px] truncate cursor-pointer"
+                      style={{
+                        background: "var(--a2-surface-raised)",
+                        borderColor: "var(--a2-border)",
+                        color: "var(--a2-text-secondary)",
+                      }}
                       title={p}
                     >
-                      <Icon icon={Folder} size={10} className="inline mr-1" />{p.split("/").pop() || p}
+                      <Icon icon={Folder} size={10} className="inline mr-1" />
+                      {p.split("/").pop() || p}
                     </button>
                   ))}
                 </div>
@@ -379,20 +522,23 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
             )}
           </div>
 
-          {/* S2-11: Inherit memory checkbox */}
-          <div className="pt-2 border-t border-[#d8dbdf]">
+          {/* Inherit memory checkbox */}
+          <div className="pt-2 border-t" style={{ borderColor: "var(--a2-border)" }}>
             <label className="flex items-start gap-2.5 cursor-pointer">
               <input
                 type="checkbox"
                 checked={inheritMemory}
                 onChange={(e) => setInheritMemory(e.target.checked)}
-                className="mt-0.5 rounded border-[#d8dbdf] text-[#17191c] focus:ring-0 cursor-pointer"
+                className="mt-0.5 rounded focus:ring-0 cursor-pointer accent-[var(--a2-accent)]"
               />
               <div>
-                <span className="text-xs font-medium text-[#17191c] block">
+                <span className="text-xs font-medium block" style={{ color: "var(--a2-text)" }}>
                   继承上一个会话的 Agent 记忆 (Fork Memory)
                 </span>
-                <span className="text-[10.5px] text-[#6b7280] leading-normal block mt-0.5">
+                <span
+                  className="text-[10.5px] leading-normal block mt-0.5"
+                  style={{ color: "var(--a2-text-muted)" }}
+                >
                   默认不勾选：新会话将自动重置 Agent 上下文，从最小记忆开跑（推荐）；勾选后沿用上个会话的对话历史。
                 </span>
               </div>
@@ -400,18 +546,30 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
           </div>
 
           {/* Submit buttons */}
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#d8dbdf]">
+          <div
+            className="flex items-center justify-end gap-2.5 pt-3 border-t"
+            style={{ borderColor: "var(--a2-border)" }}
+          >
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-[3px] border border-[#d8dbdf] bg-white hover:bg-[#f6f7f8] text-xs font-mono text-[#43484f] cursor-pointer"
+              className="px-4 py-2 rounded-full border text-xs font-mono cursor-pointer"
+              style={{
+                background: "var(--a2-surface-raised)",
+                borderColor: "var(--a2-border-strong)",
+                color: "var(--a2-text-secondary)",
+              }}
             >
               取消
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-5 py-2 rounded-[3px] bg-[#17191c] hover:bg-[#2a2e33] text-white text-xs font-mono font-medium cursor-pointer shadow-sm disabled:opacity-50"
+              className="px-5 py-2 rounded-full text-xs font-mono font-semibold cursor-pointer disabled:opacity-50"
+              style={{
+                background: "var(--a2-accent)",
+                color: "var(--a2ui-color-on-primary)",
+              }}
             >
               {isSubmitting ? "创建中…" : "创建并切换"}
             </button>

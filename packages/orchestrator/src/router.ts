@@ -38,6 +38,8 @@ export class TaskRouter {
     intent: Intent;
     goal: string;
     sessionId?: string;
+    clientMsgId?: string;
+    idempotencyKey?: string;
     attachments?: any[];
     context?: Record<string, unknown>;
     constraints?: Partial<Constraints>;
@@ -72,7 +74,15 @@ export class TaskRouter {
     }
 
     // Rule 2: Idempotency
-    const idempotencyPayload = `${input.from}|${input.to}|${input.goal}|${input.parentTaskId ?? ""}`;
+    // Console root prompts are scoped by sessionId + clientMsgId (or a fresh turn nonce)
+    // so retrying, re-editing, or asking the same question across sessions never hijacks
+    // an earlier taskId or leaks events into the wrong session.
+    const consoleTurnToken = isConsoleRoot
+      ? input.idempotencyKey ||
+        input.clientMsgId ||
+        `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      : input.idempotencyKey || "";
+    const idempotencyPayload = `${input.from}|${input.to}|${input.goal}|${input.parentTaskId ?? ""}|${input.sessionId ?? ""}|${consoleTurnToken}`;
     const idempotencyKey = createHash("sha1")
       .update(idempotencyPayload)
       .digest("hex");

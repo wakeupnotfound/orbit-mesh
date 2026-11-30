@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.orbit.mesh",
   "build": {
-    "beforeDevCommand": "npm run build:sidecar",
-    "beforeBuildCommand": "npm run build:sidecar",
+    "beforeDevCommand": "npm --prefix ../.. run build -w @orbit/web && npm run build:sidecar",
+    "beforeBuildCommand": "npm --prefix ../.. run build -w @orbit/web && npm run build:sidecar",
     "frontendDist": "../ui"
   },
   "app": {

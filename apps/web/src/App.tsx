@@ -1,22 +1,40 @@
-import React, { useEffect, useReducer, useRef, useState } from "react";
-import { HarnessRail } from "./components/HarnessRail.js";
-import { ChatPanel } from "./components/ChatPanel.js";
-import { TaskGraph } from "./components/TaskGraph.js";
-import { ApprovalInbox } from "./components/ApprovalInbox.js";
-import { PacketLayer } from "./components/PacketLayer.js";
-import { SettingsDrawer } from "./components/SettingsDrawer.js";
-import { NewSessionModal } from "./components/NewSessionModal.js";
-import type { SessionMeta } from "@orbit/protocol";
-import { Folder, ChevronDown, Settings, CircleAlert, Send } from "lucide-react";
-import { Icon } from "./components/Icon.js";
+import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { A2uiSurface, type ReactCatalogComponent } from "@a2ui/react";
+import {
+  Catalog,
+  MessageProcessor,
+  basicCatalog,
+  type ActionPayload,
+  type ProcessableMessage,
+} from "@a2ui/web_core/v1_0";
+import { ORBIT_CONSOLE_SURFACE_ID } from "@orbit/a2ui";
+import type { A2uiSurfaceState, SessionMeta } from "@orbit/protocol";
 import {
   initialStoreState,
   reduceAction,
   type ChatMessage,
 } from "./state/reduce.js";
-import { FakeTransport, type SceneName } from "./transport/fake.js";
 import { WsTransport } from "./transport/ws.js";
-import type { ServerFrame, Transport } from "./transport/types.js";
+import type {
+  HarnessVisualInfo,
+  SeatView,
+  ServerFrame,
+  Transport,
+} from "./transport/types.js";
+import { orbitCatalog } from "./a2ui/catalog.js";
+import {
+  OrbitWorkspaceProvider,
+  type OrbitThemeMode,
+  type OrbitWorkspaceContextValue,
+} from "./a2ui/context.js";
+import { ensureA2uiRuntimeInitialized } from "./a2ui/A2uiSurfaceCard.js";
+import {
+  buildOrbitConsoleDataUpdateMessage,
+  buildOrbitConsoleInitMessages,
+} from "./a2ui/workspaceSurface.js";
+import type { ConfirmOptions, ToastItem } from "./components/FeedbackOverlay.js";
+
+const THEME_STORAGE_KEY = "orbit.theme";
 
 // F7: on macOS the native title bar is hidden (Overlay), so the app header doubles as
 // window chrome — it needs a traffic-light inset and a drag region.
@@ -24,28 +42,41 @@ const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const App: React.FC = () => {
-  // Query parameters
+  ensureA2uiRuntimeInitialized();
+
   const queryParams = new URLSearchParams(
-    typeof window !== "undefined" ? window.location.search : ""
+    typeof window !== "undefined" ? window.location.search : "",
   );
   const urlToken = queryParams.get("t");
-  const isDemoParam = queryParams.get("demo") === "1";
   const typingParam = queryParams.get("typing");
 
-  // S1-4 & S1-5: Live is the single primary mode; Demo is only enabled if ?demo=1
-  const [isDemoMode] = useState<boolean>(isDemoParam);
-  const [activeScene, setActiveScene] = useState<SceneName>("single-hop");
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [theme, setTheme] = useState<OrbitThemeMode>(() => {
+    if (typeof window === "undefined") return "dark";
+    try {
+      return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
 
-  // S1-1: Smooth typing defaults to true, debugging bypass via ?typing=off
+  // Smooth typing defaults to true, debugging bypass via ?typing=off
   const [smoothTyping] = useState<boolean>(typingParam !== "off");
 
   const [authExpired, setAuthExpired] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsInitialHarness, setSettingsInitialHarness] = useState<string | null>(null);
   const [isNewSessionModalOpen, setIsNewSessionModalOpen] = useState(false);
   const [currentToken, setCurrentToken] = useState<string>(urlToken || "");
+  const [, setSurfaceRevision] = useState(0);
+  const [showLeftPanel, setShowLeftPanel] = useState<boolean>(true);
+  const [showRightPanel, setShowRightPanel] = useState<boolean>(true);
+  const [isCompacting, setIsCompacting] = useState<boolean>(false);
+  const [composerDraft, setComposerDraft] = useState<{
+    text: string;
+    seq: number;
+    append?: boolean;
+  } | null>(null);
 
-  // S2: Sessions and workspace state
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string>("");
   const [currentWorkspace, setCurrentWorkspace] = useState<string>("");
@@ -54,14 +85,65 @@ export const App: React.FC = () => {
   const transportRef = useRef<Transport | null>(null);
   const [thinkingSeconds, setThinkingSeconds] = useState(0);
 
-  // P0-3: Thinking timer ticker
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmOptions | null>(null);
+  const confirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const notify = (toast: Omit<ToastItem, "id">) => {
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    const ttl = toast.type === "error" ? 5000 : 3200;
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, ttl);
+  };
+
+  const requestConfirm = (opts: ConfirmOptions): Promise<boolean> => {
+    if (confirmResolverRef.current) {
+      confirmResolverRef.current(false);
+    }
+    setConfirmDialog(opts);
+    return new Promise<boolean>((resolve) => {
+      confirmResolverRef.current = resolve;
+    });
+  };
+
+  const resolveConfirm = (confirmed: boolean) => {
+    setConfirmDialog(null);
+    const resolver = confirmResolverRef.current;
+    confirmResolverRef.current = null;
+    resolver?.(confirmed);
+  };
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.classList.remove("a2ui-dark", "a2ui-light");
+    root.classList.add(theme === "light" ? "a2ui-light" : "a2ui-dark");
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {}
+  }, [theme]);
+
+  const hasBusyMembers =
+    Boolean(state.isSubmitting) ||
+    Object.values(state.seats).some(
+      (s) => s.status === "working" || s.status === "waiting",
+    );
+
+  // Active thinking timer ticker
   useEffect(() => {
     let timer: NodeJS.Timeout | undefined;
-    if (state.isSubmitting && state.activeRunStartedAt) {
+    if (hasBusyMembers && state.activeRunStartedAt) {
       setThinkingSeconds((Date.now() - state.activeRunStartedAt) / 1000);
       timer = setInterval(() => {
         setThinkingSeconds(
-          (Date.now() - (state.activeRunStartedAt || Date.now())) / 1000
+          (Date.now() - (state.activeRunStartedAt || Date.now())) / 1000,
         );
       }, 100);
     } else {
@@ -70,7 +152,7 @@ export const App: React.FC = () => {
     return () => {
       if (timer) clearInterval(timer);
     };
-  }, [state.isSubmitting, state.activeRunStartedAt]);
+  }, [hasBusyMembers, state.activeRunStartedAt]);
 
   const fetchSessions = async () => {
     try {
@@ -84,76 +166,117 @@ export const App: React.FC = () => {
     } catch {}
   };
 
-  // S1-5 & S2: Bootstrap token and sessions on load
-  useEffect(() => {
-    if (!isDemoMode) {
-      const origin =
-        typeof window !== "undefined" && window.location.origin
-          ? window.location.origin
-          : "http://127.0.0.1:53292";
+  const [availableHarnesses, setAvailableHarnesses] = useState<string[]>([]);
+  const [harnessesInfo, setHarnessesInfo] = useState<HarnessVisualInfo[]>([]);
 
-      fetch("/api/bootstrap", { headers: { Origin: origin } })
-        .then((res) => {
-          if (res.ok) return res.json();
-          throw new Error("Bootstrap failed");
-        })
-        .then((data) => {
-          if (data.token) {
-            setCurrentToken(data.token);
-          }
-          if (data.sessions && Array.isArray(data.sessions)) {
-            setSessions(data.sessions);
-          }
-          if (data.activeSession) {
-            setCurrentSessionId(data.activeSession.id);
-            setCurrentWorkspace(data.activeSession.workspace);
-          }
-        })
-        .catch(() => {});
+  const getOriginHeader = () =>
+    typeof window !== "undefined" && window.location.origin
+      ? window.location.origin
+      : "http://127.0.0.1:53292";
+
+  const fetchBootstrap = async (opts?: { initSession?: boolean; syncSeats?: boolean }) => {
+    try {
+      const res = await fetch("/api/bootstrap", { headers: { Origin: getOriginHeader() } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.token) {
+        setCurrentToken(data.token);
+      }
+      if (Array.isArray(data.harnesses)) {
+        setAvailableHarnesses(data.harnesses);
+      }
+      if (Array.isArray(data.sessions)) {
+        setSessions(data.sessions);
+      }
+      if (opts?.initSession && data.activeSession) {
+        setCurrentSessionId(data.activeSession.id);
+        setCurrentWorkspace(data.activeSession.workspace);
+      }
+      if (opts?.syncSeats && Array.isArray(data.seats)) {
+        let nextSeq = state.lastSeq;
+        for (const seat of data.seats as SeatView[]) {
+          nextSeq += 1;
+          dispatch({
+            kind: "frame",
+            frame: { v: 1, seq: nextSeq, type: "seat", payload: seat },
+          });
+        }
+      }
+    } catch {}
+  };
+
+  const getAuthHeaders = (extra?: Record<string, string>) => {
+    const headers: Record<string, string> = { ...(extra ?? {}) };
+    const token = currentToken || urlToken;
+    if (token && token !== "auto") {
+      headers["Authorization"] = `Bearer ${token}`;
     }
-  }, [isDemoMode]);
+    return headers;
+  };
+
+  const fetchHarnessesInfo = async () => {
+    try {
+      const res = await fetch("/api/harnesses", { headers: getAuthHeaders() });
+      if (!res.ok) return;
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) return;
+      const data = await res.json();
+      if (Array.isArray(data.harnesses)) {
+        const mapped: HarnessVisualInfo[] = data.harnesses.map((h: any) => ({
+          id: String(h.id),
+          name: typeof h.name === "string" ? h.name : undefined,
+          configured: Boolean(h.configured),
+          status:
+            h.status === "ok" || h.status === "missing" || h.status === "error"
+              ? h.status
+              : undefined,
+          disabled: Boolean(h.disabled),
+        }));
+        setHarnessesInfo(mapped);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    void fetchBootstrap({ initSession: true });
+    void fetchHarnessesInfo();
+  }, []);
 
   // Connect WebSocket when token or currentSessionId changes
   useEffect(() => {
-    let transport: Transport;
+    const loc = window.location;
+    const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
+    const wsHost = loc.host || "127.0.0.1:53292";
+    const token = currentToken || urlToken || "auto";
+    const sessParam = currentSessionId
+      ? `&session=${encodeURIComponent(currentSessionId)}`
+      : "";
+    const wsUrl = `${wsProtocol}//${wsHost}/ws?t=${token}${sessParam}`;
+    const wsTransport = new WsTransport(wsUrl);
+    wsTransport.onAuthFailed = () => {
+      setAuthExpired(true);
+    };
 
-    if (!isDemoMode) {
-      const loc = window.location;
-      const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
-      const wsHost = loc.host || "127.0.0.1:53292";
-      const token = currentToken || urlToken || "auto";
-      const sessParam = currentSessionId ? `&session=${encodeURIComponent(currentSessionId)}` : "";
-      const wsUrl = `${wsProtocol}//${wsHost}/ws?t=${token}${sessParam}`;
-      const wsTransport = new WsTransport(wsUrl);
-      wsTransport.onAuthFailed = () => {
-        setAuthExpired(true);
-      };
-      transport = wsTransport;
-    } else {
-      transport = new FakeTransport(activeScene);
-    }
+    transportRef.current = wsTransport;
 
-    transportRef.current = transport;
-
-    // P0-1: Clean immutable frame dispatch into reduceAction
-    const unsub = transport.onFrame((frame: ServerFrame) => {
+    const unsub = wsTransport.onFrame((frame: ServerFrame) => {
       dispatch({ kind: "frame", frame });
-      // When snapshot arrives, sync current workspace
       if (frame.type === "snapshot" && frame.payload.workspace) {
         setCurrentWorkspace(frame.payload.workspace);
       }
     });
 
-    transport.connect();
+    wsTransport.connect();
 
     return () => {
       unsub();
-      transport.disconnect();
+      wsTransport.disconnect();
     };
-  }, [isDemoMode, activeScene, currentToken, currentSessionId]);
+  }, [currentToken, currentSessionId]);
 
   const handleSelectSession = (sessionId: string) => {
     if (sessionId === currentSessionId) return;
+    dispatch({ kind: "switch_session", sessionId });
     setCurrentSessionId(sessionId);
     const found = sessions.find((s) => s.id === sessionId);
     if (found) {
@@ -174,78 +297,58 @@ export const App: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: newTitle }),
       });
-      if (res.ok) {
-        setSessions((prev) =>
-          prev.map((s) => (s.id === sessionId ? { ...s, title: newTitle } : s))
-        );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "重命名会话失败");
       }
-    } catch {}
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, title: newTitle } : s)),
+      );
+      notify({ type: "success", message: `已将群聊重命名为「${newTitle}」` });
+    } catch (err: any) {
+      notify({ type: "error", message: err?.message || "重命名会话失败" });
+    }
   };
 
   const handleArchiveSession = async (sessionId: string) => {
+    const targetTitle = sessions.find((s) => s.id === sessionId)?.title || sessionId;
     try {
       const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
         method: "DELETE",
       });
-      if (res.ok) {
-        const remaining = sessions.filter((s) => s.id !== sessionId);
-        setSessions(remaining);
-        if (currentSessionId === sessionId && remaining.length > 0) {
-          handleSelectSession(remaining[0]!.id);
-        }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "归档会话失败");
       }
-    } catch {}
+      const remaining = sessions.filter((s) => s.id !== sessionId);
+      setSessions(remaining);
+      if (currentSessionId === sessionId && remaining.length > 0) {
+        handleSelectSession(remaining[0]!.id);
+      }
+      notify({ type: "success", message: `已归档群聊「${targetTitle}」` });
+    } catch (err: any) {
+      notify({ type: "error", message: err?.message || "归档会话失败" });
+    }
   };
 
   const handleResetSeatMemory = async (seatId: string) => {
+    const seatName = state.seats[seatId]?.label || seatId.split("/").pop() || seatId;
     const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}/reset?t=${token}`, {
       method: "POST",
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || "重置失败");
+      const msg = err.error || "重置失败";
+      notify({ type: "error", message: msg });
+      throw new Error(msg);
     }
-    alert(`已成功重置 ${seatId.split("/").pop()} 的记忆与上下文`);
-  };
-
-  const handleSceneChange = (scene: SceneName) => {
-    setActiveScene(scene);
-    setIsPlaying(true);
-    if (transportRef.current instanceof FakeTransport) {
-      transportRef.current.reset(scene);
-    }
-  };
-
-  const handleTogglePlay = () => {
-    if (transportRef.current instanceof FakeTransport) {
-      if (isPlaying) {
-        transportRef.current.pause();
-        setIsPlaying(false);
-      } else {
-        transportRef.current.play();
-        setIsPlaying(true);
-      }
-    }
-  };
-
-  const handleStep = () => {
-    if (transportRef.current instanceof FakeTransport) {
-      setIsPlaying(false);
-      transportRef.current.step();
-    }
-  };
-
-  const handleReset = () => {
-    if (transportRef.current instanceof FakeTransport) {
-      transportRef.current.reset(activeScene);
-      setIsPlaying(true);
-    }
+    notify({ type: "success", message: `已清空 ${seatName} 的记忆与上下文` });
   };
 
   const handleApprovalRespond = (
     approvalId: string,
-    optionId: "allow" | "reject"
+    optionId: "allow" | "reject",
   ) => {
     transportRef.current?.send({
       v: 1,
@@ -253,24 +356,6 @@ export const App: React.FC = () => {
       payload: { approvalId, optionId },
     });
   };
-
-  // F6-P1: Start empty and let /api/bootstrap decide. Never pretend harnesses exist.
-  const [availableHarnesses, setAvailableHarnesses] = useState<string[]>([]);
-
-  useEffect(() => {
-    const origin =
-      typeof window !== "undefined" && window.location.origin
-        ? window.location.origin
-        : "http://127.0.0.1:53292";
-    fetch("/api/bootstrap", { headers: { Origin: origin } })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.harnesses && Array.isArray(data.harnesses)) {
-          setAvailableHarnesses(data.harnesses);
-        }
-      })
-      .catch(() => {});
-  }, []);
 
   const handleAddSeat = async (seat: {
     seatId: string;
@@ -286,12 +371,17 @@ export const App: React.FC = () => {
       body: JSON.stringify(seat),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: "添加座位失败" }));
-      throw new Error(err.error || "添加座位失败");
+      const err = await res.json().catch(() => ({ error: "拉入成员失败" }));
+      const msg = err.hint ? `${err.error || "拉入成员失败"}：${err.hint}` : (err.error || "拉入成员失败");
+      notify({ type: "error", message: msg });
+      throw new Error(msg);
     }
+    const displayName = seat.label || seat.seatId.split("/").pop() || seat.seatId;
+    notify({ type: "success", message: `已将 ${displayName} 拉入群聊` });
   };
 
   const handleSetRole = async (seatId: string, role: "lead" | "worker") => {
+    const seatName = state.seats[seatId]?.label || seatId.split("/").pop() || seatId;
     const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}?t=${token}`, {
       method: "PATCH",
@@ -300,23 +390,146 @@ export const App: React.FC = () => {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: "切换角色失败" }));
-      throw new Error(err.error || "切换角色失败");
+      const msg = err.error || "切换角色失败";
+      notify({ type: "error", message: msg });
+      throw new Error(msg);
     }
+    notify({
+      type: "success",
+      message: `已将 ${seatName} 设为 ${role === "lead" ? "Leader" : "Worker"}`,
+    });
   };
 
   const handleRemoveSeat = async (seatId: string) => {
+    const seatName = state.seats[seatId]?.label || seatId.split("/").pop() || seatId;
     const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}?t=${token}`, {
       method: "DELETE",
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: "移除席位失败" }));
-      throw new Error(err.error || "移除席位失败");
+      const err = await res.json().catch(() => ({ error: "移出群聊失败" }));
+      const msg = err.error || "移出群聊失败";
+      notify({ type: "error", message: msg });
+      throw new Error(msg);
+    }
+    dispatch({
+      kind: "frame",
+      frame: {
+        v: 1,
+        seq: state.lastSeq + 1,
+        type: "seat.removed",
+        payload: { seatId },
+      },
+    });
+    notify({ type: "success", message: `已将 ${seatName} 移出群聊` });
+  };
+
+  const dispatchSeatFrame = (seat: SeatView, seq: number) => {
+    dispatch({
+      kind: "frame",
+      frame: {
+        v: 1,
+        seq,
+        type: "seat",
+        payload: seat,
+      },
+    });
+  };
+
+  const handleToggleSeatDisabled = async (seatId: string, disabled: boolean) => {
+    const prevSeat = state.seats[seatId];
+    let optimisticSeq = state.lastSeq;
+    if (prevSeat) {
+      optimisticSeq += 1;
+      dispatchSeatFrame({ ...prevSeat, disabled }, optimisticSeq);
+    }
+
+    const token = currentToken || urlToken || "auto";
+    try {
+      const res = await fetch(
+        `/api/seats/${encodeURIComponent(seatId)}?t=${encodeURIComponent(token)}`,
+        {
+          method: "PATCH",
+          headers: getAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ disabled }),
+        },
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "切换席位状态失败" }));
+        throw new Error(err.error || "切换席位状态失败");
+      }
+      const data = await res.json().catch(() => null);
+      if (data?.seat) {
+        dispatchSeatFrame(data.seat as SeatView, optimisticSeq + 1);
+      }
+      const seatName = prevSeat?.label || seatId.split("/").pop() || seatId;
+      notify({
+        type: "info",
+        message: disabled ? `已禁止调用成员 ${seatName}` : `已恢复启用成员 ${seatName}`,
+      });
+      await fetchHarnessesInfo();
+    } catch (err) {
+      if (prevSeat) {
+        dispatchSeatFrame(prevSeat, optimisticSeq + 1);
+      }
+      console.error("[OrbitMesh] toggle seat disabled failed:", err);
+      const msg = err instanceof Error ? err.message : "切换成员状态失败";
+      notify({ type: "error", message: msg });
+      throw err instanceof Error ? err : new Error(msg);
     }
   };
 
-  const handleSendMessage = (text: string, attachments?: string[]) => {
-    // P0-2: Immediate local user bubble echo (< 50ms) with S7 clientMsgId
+  const handleToggleHarnessDisabled = async (harnessId: string, disabled: boolean) => {
+    const prevHarnessesInfo = harnessesInfo;
+    const prevMatchingSeats = Object.values(state.seats).filter(
+      (seat) => seat.harness === harnessId,
+    );
+    let optimisticSeq = state.lastSeq;
+    setHarnessesInfo((prev) =>
+      prev.map((h) => (h.id === harnessId ? { ...h, disabled } : h)),
+    );
+    for (const seat of prevMatchingSeats) {
+      optimisticSeq += 1;
+      dispatchSeatFrame({ ...seat, disabled }, optimisticSeq);
+    }
+
+    const token = currentToken || urlToken || "auto";
+    try {
+      const res = await fetch(
+        `/api/harnesses/${encodeURIComponent(harnessId)}?t=${encodeURIComponent(token)}`,
+        {
+          method: "PATCH",
+          headers: getAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ disabled }),
+        },
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "切换 Harness 状态失败" }));
+        throw new Error(err.error || "切换 Harness 状态失败");
+      }
+      await Promise.all([fetchHarnessesInfo(), fetchBootstrap({ syncSeats: true })]);
+      notify({
+        type: "info",
+        message: disabled ? `已禁用 Harness: ${harnessId}` : `已启用 Harness: ${harnessId}`,
+      });
+    } catch (err) {
+      setHarnessesInfo(prevHarnessesInfo);
+      for (const seat of prevMatchingSeats) {
+        optimisticSeq += 1;
+        dispatchSeatFrame(seat, optimisticSeq);
+      }
+      console.error("[OrbitMesh] toggle harness disabled failed:", err);
+      const msg = err instanceof Error ? err.message : "切换 Harness 状态失败";
+      notify({ type: "error", message: msg });
+      throw err instanceof Error ? err : new Error(msg);
+    }
+  };
+
+  const handleSendMessage = (
+    text: string,
+    attachments?: string[],
+    mentions?: string[],
+  ) => {
     const clientMsgId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const userMsg: ChatMessage = {
       id: `usr_local_${Date.now()}`,
@@ -325,9 +538,14 @@ export const App: React.FC = () => {
       sender: "You",
       channel: "user",
       text,
+      mentions: mentions && mentions.length > 0 ? mentions : undefined,
       timestamp: new Date().toISOString().slice(11, 19),
     };
-    dispatch({ kind: "local", message: userMsg });
+    dispatch({
+      kind: "local",
+      message: userMsg,
+      targetSeatIds: mentions && mentions.length > 0 ? mentions : undefined,
+    });
 
     transportRef.current?.send({
       v: 1,
@@ -337,197 +555,378 @@ export const App: React.FC = () => {
         clientMsgId,
         sessionId: currentSessionId,
         attachments,
+        mentions: mentions && mentions.length > 0 ? mentions : undefined,
       },
     });
 
-    // Refresh session list to reflect new message count
     setTimeout(fetchSessions, 1000);
   };
 
+  const handleMentionSeat = (seat: SeatView) => {
+    const name = seat.label || seat.seatId.split("/").pop() || seat.seatId;
+    setComposerDraft({
+      text: `@${name} `,
+      seq: Date.now(),
+      append: true,
+    });
+  };
+
+  const handleRestoreDraft = (text: string) => {
+    setComposerDraft({ text, seq: Date.now(), append: false });
+  };
+
+  const handleRecallMessage = (msg: ChatMessage) => {
+    const ts = new Date().toISOString().slice(11, 19);
+    dispatch({
+      kind: "rewind",
+      targetMessageId: msg.id,
+      targetClientMsgId: msg.clientMsgId,
+      action: "recall",
+      recalledText: msg.text,
+      timestamp: ts,
+    });
+
+    transportRef.current?.send({
+      v: 1,
+      type: "message.recall",
+      payload: {
+        messageId: msg.id,
+        clientMsgId: msg.clientMsgId,
+        sessionId: currentSessionId || undefined,
+      },
+    });
+
+    setTimeout(fetchSessions, 900);
+  };
+
+  const handleEditMessage = (msg: ChatMessage, nextText: string) => {
+    const trimmed = nextText.trim();
+    if (!trimmed && (!msg.attachments || msg.attachments.length === 0)) return;
+
+    const ts = new Date().toISOString().slice(11, 19);
+    const newClientMsgId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    dispatch({
+      kind: "rewind",
+      targetMessageId: msg.id,
+      targetClientMsgId: msg.clientMsgId,
+      action: "edit",
+      timestamp: ts,
+    });
+    dispatch({
+      kind: "local",
+      message: {
+        id: `usr_local_${Date.now()}`,
+        sessionId: currentSessionId,
+        clientMsgId: newClientMsgId,
+        sender: "You",
+        channel: "user",
+        text: trimmed,
+        edited: true,
+        attachments: msg.attachments,
+        timestamp: ts,
+      },
+    });
+
+    transportRef.current?.send({
+      v: 1,
+      type: "message.edit",
+      payload: {
+        messageId: msg.id,
+        clientMsgId: msg.clientMsgId,
+        text: trimmed,
+        newClientMsgId,
+        sessionId: currentSessionId || undefined,
+      },
+    });
+
+    setTimeout(fetchSessions, 1000);
+  };
+
+  const handleCancel = (reason?: string) => {
+    dispatch({ kind: "cancel", sessionId: currentSessionId, reason });
+
+    transportRef.current?.send({
+      v: 1,
+      type: "cancel",
+      payload: {
+        sessionId: currentSessionId,
+        reason: reason || "用户手动暂停思考",
+      },
+    });
+
+    const token = currentToken || urlToken || "auto";
+    fetch(`/api/sessions/${encodeURIComponent(currentSessionId)}/cancel?t=${token}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: reason || "用户手动暂停思考" }),
+    }).catch(() => {});
+    notify({ type: "info", message: "已暂停当前执行中的成员" });
+  };
+
+  const handleCancelSeat = (seatId: string, reason?: string) => {
+    const seatName = state.seats[seatId]?.label || seatId.split("/").pop() || seatId;
+    dispatch({
+      kind: "cancel",
+      sessionId: currentSessionId,
+      seatId,
+      reason: reason || "用户手动暂停该成员",
+    });
+
+    transportRef.current?.send({
+      v: 1,
+      type: "cancel",
+      payload: {
+        sessionId: currentSessionId,
+        seatId,
+        reason: reason || "用户手动暂停该成员",
+      },
+    });
+    notify({ type: "info", message: `已暂停成员 ${seatName}` });
+  };
+
+  const connectionState = authExpired
+    ? "auth_expired"
+    : state.lastSeq > 0
+    ? "connected"
+    : "connecting";
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  };
+
+  const handleCompactContext = async () => {
+    if (isCompacting || hasBusyMembers) return;
+    setIsCompacting(true);
+    try {
+      if (!currentSessionId) return;
+      const headers: Record<string, string> = {};
+      if (currentToken) headers["Authorization"] = `Bearer ${currentToken}`;
+      const res = await fetch(
+        `/api/sessions/${encodeURIComponent(currentSessionId)}/compact`,
+        {
+          method: "POST",
+          headers,
+        },
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      notify({ type: "success", message: "已完成上下文压缩并保留轻量摘要" });
+    } catch (err: any) {
+      const errText = err?.message || "请求异常";
+      notify({ type: "error", message: `上下文压缩失败: ${errText}` });
+      dispatch({
+        kind: "local",
+        message: {
+          id: `sys_compact_err_${Date.now()}`,
+          sender: "System",
+          channel: "system",
+          text: `上下文压缩失败: ${errText}`,
+          timestamp: new Date().toTimeString().slice(0, 8),
+        },
+      });
+    } finally {
+      setIsCompacting(false);
+    }
+  };
+
+  const handleAgentSurfaceAction = (
+    action: ActionPayload,
+    surfaceState: A2uiSurfaceState,
+  ) => {
+    const clientMsgId = `a2ui_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const ctxEntries = Object.entries(action.context ?? {});
+    const label =
+      ctxEntries.length > 0
+        ? `触发 A2UI 操作 ${action.name}: ${JSON.stringify(action.context)}`
+        : `触发 A2UI 操作 ${action.name}`;
+
+    const userMsg: ChatMessage = {
+      id: clientMsgId,
+      runId: clientMsgId,
+      sender: "You",
+      channel: "user",
+      text: label,
+      timestamp: new Date().toLocaleTimeString(),
+      a2uiAction: {
+        surfaceId: surfaceState.surfaceId,
+        actionName: action.name,
+        sourceComponentId: action.sourceComponentId,
+        context: action.context ?? {},
+      },
+    };
+
+    dispatch({
+      kind: "local",
+      message: userMsg,
+      targetSeatIds: surfaceState.sourceSeatId
+        ? [surfaceState.sourceSeatId]
+        : undefined,
+    });
+
+    transportRef.current?.send({
+      v: 1,
+      type: "a2ui.action",
+      payload: {
+        surfaceId: surfaceState.surfaceId,
+        name: action.name,
+        sourceComponentId: action.sourceComponentId,
+        context: action.context ?? {},
+        sessionId: currentSessionId || undefined,
+        taskId: surfaceState.taskId,
+        targetSeatId: surfaceState.sourceSeatId,
+        clientMsgId,
+      },
+    });
+  };
+
+  const consoleProcessor = useMemo(() => {
+    const catalogs = [
+      basicCatalog as unknown as Catalog<ReactCatalogComponent>,
+      orbitCatalog,
+    ];
+    const proc = new MessageProcessor<ReactCatalogComponent>(
+      catalogs,
+      async (action: ActionPayload) => {
+        if (action.name === "toggleTheme") {
+          handleToggleTheme();
+        } else if (action.name === "openNewSession") {
+          setIsNewSessionModalOpen(true);
+        } else if (action.name === "openSettings") {
+          setIsSettingsOpen(true);
+        }
+      },
+      {
+        version: "1.0",
+        reportErrorsOnly: true,
+      },
+    );
+
+    proc.processMessages(
+      buildOrbitConsoleInitMessages({
+        theme,
+        isTauri: IS_TAURI,
+        connectionState,
+        activeSessionId: currentSessionId,
+        busy: hasBusyMembers,
+        showNewSession: isNewSessionModalOpen,
+        showSettings: isSettingsOpen,
+        hasApproval: Boolean(state.activeApproval),
+      }) as unknown as ProcessableMessage[],
+    );
+
+    return proc;
+  }, []);
+
+  useEffect(() => {
+    try {
+      consoleProcessor.processMessages([
+        buildOrbitConsoleDataUpdateMessage({
+          theme,
+          connectionState,
+          activeSessionId: currentSessionId,
+          workspace: currentWorkspace,
+          busy: hasBusyMembers,
+          showNewSession: isNewSessionModalOpen,
+          showSettings: isSettingsOpen,
+          hasApproval: Boolean(state.activeApproval),
+        }) as unknown as ProcessableMessage,
+      ]);
+      setSurfaceRevision((v) => v + 1);
+    } catch {
+      // Keep workspace resilient if A2UI console delta is skipped during teardown
+    }
+  }, [
+    consoleProcessor,
+    theme,
+    connectionState,
+    currentSessionId,
+    currentWorkspace,
+    hasBusyMembers,
+    isNewSessionModalOpen,
+    isSettingsOpen,
+    state.activeApproval,
+  ]);
+
+  const workspaceValue: OrbitWorkspaceContextValue = {
+    state,
+    sessions,
+    currentSessionId,
+    currentWorkspace,
+    currentToken: currentToken || urlToken || "",
+    availableHarnesses,
+    harnessesInfo,
+    theme,
+    onToggleTheme: handleToggleTheme,
+    showLeftPanel,
+    setShowLeftPanel,
+    showRightPanel,
+    setShowRightPanel,
+    isCompacting,
+    onCompactContext: handleCompactContext,
+    isTauri: IS_TAURI,
+    smoothTyping,
+    authExpired,
+    thinkingSeconds,
+    showNewSessionModal: isNewSessionModalOpen,
+    setShowNewSessionModal: setIsNewSessionModalOpen,
+    showSettings: isSettingsOpen,
+    settingsInitialHarness,
+    openSettings: (harnessId) => {
+      setSettingsInitialHarness(harnessId || null);
+      setIsSettingsOpen(true);
+    },
+    closeSettings: () => {
+      setIsSettingsOpen(false);
+      setSettingsInitialHarness(null);
+      void fetchHarnessesInfo();
+      void fetchBootstrap({ syncSeats: true });
+    },
+    onSelectSession: handleSelectSession,
+    onSessionCreated: handleSessionCreated,
+    onRenameSession: handleRenameSession,
+    onArchiveSession: handleArchiveSession,
+    onAddSeat: handleAddSeat,
+    onSetRole: handleSetRole,
+    onRemoveSeat: handleRemoveSeat,
+    onResetSeatMemory: handleResetSeatMemory,
+    onToggleSeatDisabled: handleToggleSeatDisabled,
+    onToggleHarnessDisabled: handleToggleHarnessDisabled,
+    onRefreshHarnesses: fetchHarnessesInfo,
+    onSendMessage: handleSendMessage,
+    onMentionSeat: handleMentionSeat,
+    onCancel: handleCancel,
+    onCancelSeat: handleCancelSeat,
+    composerDraft,
+    onRecallMessage: handleRecallMessage,
+    onEditMessage: handleEditMessage,
+    onRestoreDraft: handleRestoreDraft,
+    onApprovalRespond: handleApprovalRespond,
+    onAgentSurfaceAction: handleAgentSurfaceAction,
+    toasts,
+    dismissToast,
+    notify,
+    confirmDialog,
+    resolveConfirm,
+    requestConfirm,
+  };
+
+  const consoleSurface = consoleProcessor.model.getSurface(ORBIT_CONSOLE_SURFACE_ID);
+
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#fafafa] text-[#17191c]">
-      {/* Top Console Bar (S1-4: Cleaned to Brand, Workspace, Seq, and Settings Gear) */}
-      <header
-        data-tauri-drag-region
-        className={`border-b border-[#d8dbdf] bg-[#ffffff] px-6 flex justify-between shrink-0 select-none z-30 ${
-          IS_TAURI ? "h-[38px] pt-[5px] items-start" : "h-12 items-center"
-        }`}
-        style={IS_TAURI ? { paddingLeft: 96 } : undefined}
-      >
-        {/* Brand & Workspace */}
-        <div className={`flex items-center gap-4 ${IS_TAURI ? "h-[20px]" : ""}`} data-tauri-drag-region>
-          <div className="flex items-center gap-2">
-            <Icon icon={Send} size={13} className="text-[#17191c]" />
-            <span className="font-bold tracking-wider text-xs font-mono text-[#17191c]">
-              SWARMDECK · MESH
-            </span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#f2f3f4] text-[#6b7280] border border-[#d8dbdf]">
-              v0.1-proto
-            </span>
-          </div>
-
-          <div className="h-4 w-[1px] bg-[#d8dbdf]" />
-
-          {/* S2-13: Current Workspace Display */}
-          <div
-            onClick={() => setIsNewSessionModalOpen(true)}
-            className={`flex items-center gap-1.5 px-2.5 ${IS_TAURI ? "py-0.5" : "py-1"} rounded-[4px] bg-[#f2f3f4] hover:bg-[#eceef0] border border-[#d8dbdf] text-xs font-mono text-[#43484f] hover:text-[#17191c] cursor-pointer transition-colors max-w-[240px] truncate`}
-            title={`当前工作区: ${currentWorkspace || "未配置"}\n点击新建会话或更换工作区`}
-          >
-            <Icon icon={Folder} size={12} />
-            <span className="truncate">{currentWorkspace ? currentWorkspace.split("/").pop() || currentWorkspace : "workspace"}</span>
-            <Icon icon={ChevronDown} size={10} className="text-[#6b7280]" />
-          </div>
-
-          {/* S1-6: Hidden Demo Controls (only visible when ?demo=1) */}
-          {isDemoMode && (
-            <>
-              <div className="h-4 w-[1px] bg-[#d8dbdf]" />
-              <div className="flex items-center gap-1 bg-[#f2f3f4] p-1 rounded-[4px] border border-[#d8dbdf]">
-                {(
-                  [
-                    ["single-hop", "单跳派活"],
-                    ["three-hop", "三跳重试"],
-                    ["failure", "审批安全中断"],
-                  ] as const
-                ).map(([sceneKey, label]) => (
-                  <button
-                    key={sceneKey}
-                    onClick={() => handleSceneChange(sceneKey)}
-                    className={`px-2.5 py-1 rounded-[3px] text-xs font-medium transition-all cursor-pointer font-mono ${
-                      activeScene === sceneKey
-                        ? "bg-white text-[#17191c] shadow-sm font-semibold border border-[#d8dbdf]"
-                        : "text-[#43484f] hover:text-[#17191c]"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Right side: Demo playback (if ?demo=1) + Seq Counter + Settings Gear */}
-        <div className={`flex items-center gap-4 ${IS_TAURI ? "h-[20px]" : ""}`}>
-          {isDemoMode && (
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={handleTogglePlay}
-                className="px-2.5 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#17191c] text-xs font-mono font-medium text-[#17191c] transition-colors cursor-pointer"
-              >
-                {isPlaying ? "⏸ 暂停" : "▶ 播放"}
-              </button>
-              <button
-                onClick={handleStep}
-                className="px-2.5 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#d8dbdf] text-xs font-mono font-medium text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer"
-              >
-                ⏭ 单步
-              </button>
-              <button
-                onClick={handleReset}
-                className="px-2.5 py-1 rounded-[3px] bg-white hover:bg-[#f2f3f4] border border-[#d8dbdf] text-xs font-mono font-medium text-[#43484f] hover:text-[#17191c] transition-colors cursor-pointer"
-              >
-                ↺ 重置
-              </button>
-            </div>
-          )}
-
-          {/* F7: draggable strip — the native title bar is hidden, so the header must move the window */}
-          <div data-tauri-drag-region className="flex-1 h-full min-w-4" />
-
-          <div className="flex items-center gap-2 font-mono text-xs">
-            <span className="text-[#6b7280]">seq:</span>
-            <span className="px-2 py-0.5 rounded-[3px] bg-[#f2f3f4] text-[#15803d] border border-[#d8dbdf] tabular-nums font-bold">
-              {state.lastSeq}
-            </span>
-          </div>
-
-          <div className="h-4 w-[1px] bg-[#d8dbdf]" />
-
-          {/* S1-4: Settings Gear Button */}
-          <button
-            onClick={() => setIsSettingsOpen(true)}
-            className={`${IS_TAURI ? "p-1" : "p-1.5"} rounded-[4px] hover:bg-[#f2f3f4] text-[#43484f] hover:text-[#17191c] border border-transparent hover:border-[#d8dbdf] transition-all cursor-pointer text-sm`}
-            title="Harness 设置与版本同步"
-          >
-            <Icon icon={Settings} size={16} />
-          </button>
-        </div>
-      </header>
-
-      {/* F2-5: Auth Expired Notice Banner */}
-      {authExpired && (
-        <div className="bg-[#EF4444]/20 border-b border-[#EF4444]/40 px-6 py-2 text-xs font-mono text-[#FCA5A5] flex items-center justify-between z-50">
-          <span className="flex items-center gap-2">
-            <Icon icon={CircleAlert} size={12} className="inline mr-1" />连接已失效（Token 过期或未授权），请刷新页面重新获取连接
-          </span>
-          <button
-            onClick={() => window.location.reload()}
-            className="px-2.5 py-1 rounded bg-[#EF4444] text-white text-[11px] font-semibold hover:bg-[#DC2626] cursor-pointer"
-          >
-            刷新页面
-          </button>
+    <OrbitWorkspaceProvider value={workspaceValue}>
+      {consoleSurface ? (
+        <A2uiSurface surface={consoleSurface} />
+      ) : (
+        <div
+          className="h-screen w-screen flex items-center justify-center font-mono text-xs"
+          style={{ background: "var(--a2-bg)", color: "var(--a2-text-muted)" }}
+        >
+          Initializing Orbit Group Chat…
         </div>
       )}
-
-      {/* Main 3-Column Layout */}
-      <main className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
-        <HarnessRail
-          seats={state.seats}
-          sessions={sessions}
-          currentSessionId={currentSessionId}
-          onSelectSession={handleSelectSession}
-          onNewSessionClick={() => setIsNewSessionModalOpen(true)}
-          onRenameSession={handleRenameSession}
-          onArchiveSession={handleArchiveSession}
-          availableHarnesses={availableHarnesses}
-          onAddSeat={handleAddSeat}
-          onSetRole={handleSetRole}
-          onRemoveSeat={handleRemoveSeat}
-        />
-        <ChatPanel
-          messages={state.messages}
-          subThreads={state.subThreads}
-          smoothTyping={smoothTyping}
-          isSubmitting={state.isSubmitting}
-          thinkingSeconds={thinkingSeconds}
-          currentSessionId={currentSessionId}
-          onSendMessage={handleSendMessage}
-        />
-        <TaskGraph tasks={state.tasks} />
-
-        {/* Dynamic Motion Layer */}
-        <PacketLayer packets={state.packets} />
-
-        {/* Approval Modal */}
-        <ApprovalInbox
-          approval={state.activeApproval}
-          onRespond={handleApprovalRespond}
-          onClose={() =>
-            state.activeApproval &&
-            handleApprovalRespond(state.activeApproval.approvalId, "reject")
-          }
-        />
-
-        {/* S1-4 & S2-12: Settings Drawer with Reset Memory */}
-        <SettingsDrawer
-          isOpen={isSettingsOpen}
-          onClose={() => setIsSettingsOpen(false)}
-          seats={state.seats}
-          onResetSeatMemory={handleResetSeatMemory}
-          token={currentToken || urlToken || undefined}
-        />
-
-        {/* S2-13: New Session & Workspace Modal */}
-        <NewSessionModal
-          isOpen={isNewSessionModalOpen}
-          onClose={() => setIsNewSessionModalOpen(false)}
-          currentWorkspace={currentWorkspace}
-          onCreated={handleSessionCreated}
-          token={currentToken || urlToken || undefined}
-        />
-      </main>
-    </div>
+    </OrbitWorkspaceProvider>
   );
 };

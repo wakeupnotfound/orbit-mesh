@@ -7,19 +7,32 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type {
   Dispatcher,
+  EventBus,
   SeatRegistry,
   TaskRecord,
   TaskRouter,
 } from "@orbit/orchestrator";
+import { groupA2uiMessagesBySurface } from "@orbit/a2ui";
+import { redactSensitiveText } from "@orbit/protocol";
+import {
+  compileA2uiExpress,
+  validateAgentA2uiMessages,
+} from "@orbit/a2ui/agent";
 
+import type { StoreState } from "@orbit/projection";
 import type { OrbitConfig } from "./config.js";
+import type { GroupContextTracker } from "./group-chat.js";
 
 export interface McpContext {
   registry: SeatRegistry;
   router: TaskRouter;
   dispatcher: Dispatcher;
+  bus: EventBus;
   token: string;
   config?: OrbitConfig;
+  groupContext?: GroupContextTracker;
+  getProjection?: (sessionId?: string) => StoreState;
+  getSecrets?: () => string[];
 }
 
 interface SeatMcpSession {
@@ -27,9 +40,61 @@ interface SeatMcpSession {
   transport: StreamableHTTPServerTransport;
 }
 
+interface DelegationTracker {
+  attempts: number;
+  failures: number;
+  consecutiveFailures: number;
+  failedSeats: Set<string>;
+  bySeat: Map<string, number>;
+}
+
+const MAX_DELEGATION_TRACKERS = 200;
+
+function extractReportStatus(text?: string): string | undefined {
+  if (!text) return undefined;
+  const blockRegex = /```(?:report|json)\s*([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null;
+  let lastStatus: string | undefined;
+  while ((match = blockRegex.exec(text)) !== null) {
+    const raw = match[1]?.trim();
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && typeof parsed.status === "string") {
+        lastStatus = parsed.status.trim().toLowerCase();
+      }
+    } catch {
+      // Ignore malformed JSON blocks
+    }
+  }
+  return lastStatus;
+}
+
 export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
   // Checkpoint 5: Session management per seat (persistent Server per seat, not re-spawned per request)
   const seatSessions = new Map<string, SeatMcpSession>();
+  const delegationTrackers = new Map<string, DelegationTracker>();
+
+  const getDelegationTracker = (key: string): DelegationTracker => {
+    let tracker = delegationTrackers.get(key);
+    if (!tracker) {
+      if (delegationTrackers.size >= MAX_DELEGATION_TRACKERS) {
+        const oldestKey = delegationTrackers.keys().next().value;
+        if (oldestKey !== undefined) {
+          delegationTrackers.delete(oldestKey);
+        }
+      }
+      tracker = {
+        attempts: 0,
+        failures: 0,
+        consecutiveFailures: 0,
+        failedSeats: new Set<string>(),
+        bySeat: new Map<string, number>(),
+      };
+      delegationTrackers.set(key, tracker);
+    }
+    return tracker;
+  };
 
   server.all("/mcp", async (req: FastifyRequest, reply: FastifyReply) => {
     const query = req.query as { seat?: string; t?: string };
@@ -91,7 +156,7 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
           tools.push({
             name: "mesh.delegate",
             description:
-              "把一件自包含的工作交给另一个 Agent 执行。\n适用：需要并行处理、或需要另一套工具链（如某个 harness 才能跑的命令）。\n不要用：你自己一句话能答的、需要多轮澄清的。\ngoal 必须自包含：写清目标、验收标准、工作目录、禁止事项。",
+              "把一件自包含的执行工作交给另一个 Agent。Leader 负责架构设计、任务规划与最终验收，优先把具体实现、排查、测试等执行任务委派给可用 Worker；简单问答或无可用 Worker 时自己直接完成。若下属失败、阻塞、超时或返回 suggestLeaderTakeover: true，停止继续委派并由 Leader 亲自接管完成。goal 必须自包含：写清目标、验收标准、工作目录、禁止事项。",
             inputSchema: {
               type: "object",
               properties: {
@@ -153,6 +218,37 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
           },
         });
 
+        tools.push({
+          name: "mesh.render_ui",
+          description:
+            "渲染或更新实时 A2UI v1.0 交互界面卡片（Dashboard、确认表单、清单、状态摘要等）。支持传入 A2UI Express DSL 字符串 (`express`) 或 v1.0 JSON 消息数组 (`messages`)。",
+          inputSchema: {
+            type: "object",
+            properties: {
+              surfaceId: {
+                type: "string",
+                description:
+                  "目标 Surface ID（省略则自动生成并绑定当前任务）",
+              },
+              title: {
+                type: "string",
+                description: "界面卡片标题",
+              },
+              express: {
+                type: "string",
+                description:
+                  "A2UI Express DSL 源码（不含或包含 <a2ui> 标签均可），例如：header = Text(\"## Build OK\", \"body\")\\nroot = Card(header)",
+              },
+              messages: {
+                type: "array",
+                description:
+                  "符合 A2UI v1.0 规范的 JSON 消息数组（createSurface / updateComponents / updateDataModel / deleteSurface）",
+                items: { type: "object" },
+              },
+            },
+          },
+        });
+
         return { tools };
       });
 
@@ -181,31 +277,88 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
 
           switch (toolName) {
             case "mesh.list_agents": {
-              const seats = ctx.registry.list().map((s) => ({
+              const rawSeats = ctx.registry.list();
+              const seats = rawSeats.map((s) => ({
                 id: s.seatId,
+                label: s.label || s.seatId.split("/").pop(),
                 harness: s.harness,
                 role: s.role,
+                model: s.actualModel || s.model,
                 status: s.status,
+                disabled: Boolean(s.disabled),
                 busy: s.status === "working",
               }));
-              toolResult = { seats };
+              const availableWorkers = rawSeats
+                .filter((s) => s.role === "worker" && !s.disabled && s.status !== "offline")
+                .map((s) => ({
+                  id: s.seatId,
+                  label: s.label || s.seatId.split("/").pop(),
+                  harness: s.harness,
+                  status: s.status,
+                }));
+              toolResult = {
+                seats,
+                availableWorkerCount: availableWorkers.length,
+                availableWorkers,
+              };
               break;
             }
 
             case "mesh.delegate": {
+              const targetSeat = ctx.registry.get(args.to);
+              if (!targetSeat) {
+                throw new Error(
+                  `Target seat ${args.to} is not registered（若无其他可用 Worker，请由 Leader 亲自完成任务）`
+                );
+              }
+              if (targetSeat.disabled) {
+                throw new Error(
+                  `Seat ${args.to} is currently disabled (禁止调用)（若无其他可用 Worker，请由 Leader 亲自完成任务）`
+                );
+              }
+              if (targetSeat.status === "offline") {
+                throw new Error(
+                  `Seat ${args.to} is offline（若无其他可用 Worker，请由 Leader 亲自完成任务）`
+                );
+              }
               const from = callerSeat.seatId;
               // Checkpoint 3: parentTaskId points to lead's current task
               const parentTaskId = ctx.dispatcher.currentTaskOfSeat(from) ?? null;
               const parentTask = parentTaskId ? ctx.router.getTaskRecord(parentTaskId) : undefined;
+              const sessionId = parentTask?.envelope?.sessionId;
+              const trackerKey = parentTaskId ? `task:${parentTaskId}` : `seat:${from}`;
+              const tracker = getDelegationTracker(trackerKey);
+
+              let delegatedContext = args.context ? { ...args.context } : undefined;
+              if (sessionId && ctx.groupContext && ctx.getProjection) {
+                const proj = ctx.getProjection(sessionId);
+                const extraSecrets = ctx.getSecrets ? ctx.getSecrets() : [ctx.token];
+                const recentGroupChat = ctx.groupContext.buildIncrementalContext({
+                  sessionId,
+                  targetSeatId: args.to,
+                  messages: proj.messages,
+                  extraSecrets,
+                });
+                if (recentGroupChat) {
+                  delegatedContext = {
+                    ...(delegatedContext ?? {}),
+                    recentGroupChat,
+                  };
+                }
+                const latestMsg = proj.messages[proj.messages.length - 1];
+                if (latestMsg) {
+                  ctx.groupContext.markSeen(sessionId, args.to, latestMsg.id);
+                }
+              }
 
               const envelope = ctx.router.createTask({
                 from,
                 to: args.to,
                 intent: "delegate",
                 goal: args.goal,
-                context: args.context,
+                context: delegatedContext,
                 parentTaskId,
-                sessionId: parentTask?.envelope?.sessionId,
+                sessionId,
                 attachments: parentTask?.envelope?.attachments,
               });
 
@@ -224,23 +377,82 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
                 Math.max(1000, args.waitMs ?? 120_000)
               );
 
+              const recordOutcomeAndBuildMeta = (failedOutcome: boolean) => {
+                tracker.attempts += 1;
+                if (!failedOutcome) {
+                  tracker.consecutiveFailures = 0;
+                  if (!parentTaskId) {
+                    tracker.failures = 0;
+                    tracker.failedSeats.clear();
+                    tracker.bySeat.clear();
+                  }
+                  return undefined;
+                }
+                tracker.failures += 1;
+                tracker.consecutiveFailures += 1;
+                tracker.failedSeats.add(args.to);
+                const seatFailures = (tracker.bySeat.get(args.to) ?? 0) + 1;
+                tracker.bySeat.set(args.to, seatFailures);
+
+                const remainingWorkers = ctx.registry
+                  .list()
+                  .filter(
+                    (s) =>
+                      s.role === "worker" &&
+                      !s.disabled &&
+                      s.status !== "offline" &&
+                      !tracker.failedSeats.has(s.seatId)
+                  );
+                const suggestLeaderTakeover =
+                  tracker.consecutiveFailures >= 2 ||
+                  seatFailures >= 2 ||
+                  tracker.failures >= 3;
+                const takeoverHint = suggestLeaderTakeover
+                  ? "Worker 已多次未能完成任务，请停止继续委派，由 Leader 亲自接管直接完成该任务并做好最终验收。"
+                  : remainingWorkers.length > 0
+                    ? `本次委派未达成预期；可补充明确约束后重试一次或改派其他可用 Worker（${remainingWorkers.map((w) => w.seatId).join("、")}），若再次失败则由 Leader 亲自接管。`
+                    : "当前已无其他未失败的可用 Worker；可针对明确问题最后重试一次，若仍失败请由 Leader 亲自接管完成。";
+
+                return {
+                  delegationStats: {
+                    attempts: tracker.attempts,
+                    failures: tracker.failures,
+                    consecutiveFailures: tracker.consecutiveFailures,
+                    seatFailures,
+                    remainingWorkers: remainingWorkers.map((w) => w.seatId),
+                  },
+                  suggestLeaderTakeover,
+                  takeoverHint,
+                };
+              };
+
               try {
                 const res = await ctx.dispatcher.awaitResult(
                   envelope.taskId,
                   waitMs
                 );
+                const reportStatus = extractReportStatus(res.resultText);
+                const failedOutcome =
+                  res.status !== "ok" ||
+                  Boolean(res.error) ||
+                  reportStatus === "failed" ||
+                  reportStatus === "blocked";
+                const failureMeta = recordOutcomeAndBuildMeta(failedOutcome);
                 toolResult = {
                   taskId: envelope.taskId,
                   status: res.status,
-                  resultText: res.resultText,
+                  resultText: res.resultText ? redactSensitiveText(res.resultText) : res.resultText,
                   truncated: Boolean(res.truncated),
-                  error: res.error,
+                  error: res.error ? redactSensitiveText(res.error) : res.error,
+                  ...(failureMeta ?? {}),
                 };
               } catch {
                 // Checkpoint 2: waitMs expired returns status running without cancelling task
+                const failureMeta = recordOutcomeAndBuildMeta(true);
                 toolResult = {
                   taskId: envelope.taskId,
                   status: "running",
+                  ...(failureMeta ?? {}),
                 };
               }
               break;
@@ -267,6 +479,65 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
                 args.reason ?? "Cancelled via MCP"
               );
               toolResult = { ok: true };
+              break;
+            }
+
+            case "mesh.render_ui": {
+              const activeTaskId =
+                ctx.dispatcher.currentTaskOfSeat(callerSeat.seatId) ??
+                undefined;
+              const activeTask = activeTaskId
+                ? ctx.dispatcher.getTask(activeTaskId)
+                : undefined;
+              const activeRunId = activeTask?.runId;
+              const fallbackSurfaceId =
+                typeof args.surfaceId === "string" && args.surfaceId.trim()
+                  ? args.surfaceId.trim()
+                  : activeTaskId
+                    ? `surface_${activeTaskId}`
+                    : `surface_${Date.now()}`;
+
+              let compiledMessages;
+              if (typeof args.express === "string" && args.express.trim()) {
+                compiledMessages = compileA2uiExpress(
+                  args.express,
+                  fallbackSurfaceId,
+                );
+              } else if (Array.isArray(args.messages) && args.messages.length > 0) {
+                compiledMessages = validateAgentA2uiMessages(args.messages, {
+                  defaultSurfaceId: fallbackSurfaceId,
+                });
+              } else {
+                throw new Error(
+                  "mesh.render_ui requires either a non-empty 'express' DSL string or a non-empty 'messages' A2UI v1.0 array",
+                );
+              }
+
+              const groups = groupA2uiMessagesBySurface(
+                compiledMessages,
+                fallbackSurfaceId,
+              );
+              for (const group of groups) {
+                ctx.bus.emit({
+                  type: "a2ui.messages",
+                  runId: activeRunId,
+                  taskId: activeTaskId,
+                  seatId: callerSeat.seatId,
+                  surfaceId: group.surfaceId,
+                  ...(typeof args.title === "string" && args.title.trim()
+                    ? { title: args.title.trim() }
+                    : {}),
+                  messages: group.messages,
+                });
+              }
+
+              toolResult = {
+                ok: true,
+                surfaces: groups.map((g) => ({
+                  surfaceId: g.surfaceId,
+                  messageCount: g.messages.length,
+                })),
+              };
               break;
             }
 

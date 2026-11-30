@@ -14,6 +14,7 @@ export class WsTransport implements Transport {
 
   connect(): void {
     this.isClosedManually = false;
+    this.lastReceivedSeq = 0;
     this.createSocket();
   }
 
@@ -37,9 +38,11 @@ export class WsTransport implements Transport {
           const frame: ServerFrame = JSON.parse(event.data.toString());
 
           // F2-5: Sequence deduplication
+          // Always anchor snapshot watermark to frame.seq (the server bus's actual live seq)
+          // rather than a potentially higher stale sessionMeta.lastSeq.
           let shouldAccept = false;
           if (frame.type === "snapshot") {
-            this.lastReceivedSeq = frame.payload.lastSeq ?? frame.seq ?? this.lastReceivedSeq;
+            this.lastReceivedSeq = frame.seq ?? frame.payload.lastSeq ?? 0;
             shouldAccept = true;
           } else if (frame.seq > this.lastReceivedSeq) {
             this.lastReceivedSeq = frame.seq;

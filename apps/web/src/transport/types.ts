@@ -7,6 +7,14 @@ export type {
 
 import type { ClientFrame, ServerFrame } from "@orbit/protocol";
 
+export interface HarnessVisualInfo {
+  id: string;
+  name?: string;
+  configured: boolean;
+  status?: "ok" | "missing" | "error";
+  disabled?: boolean;
+}
+
 export interface Transport {
   connect(): void;
   disconnect(): void;

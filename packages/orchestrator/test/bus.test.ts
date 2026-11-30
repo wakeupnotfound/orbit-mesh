@@ -65,4 +65,24 @@ describe("EventBus (B1-8)", () => {
 
     expect(count).toEqual([1]);
   });
+
+  it("queues re-entrant emits in strict FIFO order so downstream subscribers never observe inverted seqs", () => {
+    const bus = new EventBus();
+    const observedBySecondSubscriber: number[] = [];
+
+    // First subscriber synchronously triggers a nested emit (like Dispatcher emitting during run.finished)
+    bus.subscribe((event) => {
+      if (event.type === "run.finished") {
+        bus.emit({ type: "seat.ready", seatId: "agent://codex/lead" });
+      }
+    });
+
+    // Second subscriber (like ws.ts / journal) must observe seq 1 BEFORE seq 2
+    bus.subscribe((_event, seq) => {
+      observedBySecondSubscriber.push(seq);
+    });
+
+    bus.emit({ type: "run.finished", runId: "r1", status: "ok" });
+    expect(observedBySecondSubscriber).toEqual([1, 2]);
+  });
 });

@@ -8,6 +8,7 @@ export class SeatRegistry {
   private readonly seats = new Map<string, SeatEntry>();
   private currentLeadSeatId?: string;
   onSeatChange?: (seat: SeatEntry) => void;
+  onSeatRemove?: (seatId: string) => void;
 
   registerAdapter(adapterId: string, adapter: AgentAdapter): void {
     this.adapters.set(adapterId, adapter);
@@ -33,8 +34,8 @@ export class SeatRegistry {
       this.currentLeadSeatId = undefined;
     }
     const deleted = this.seats.delete(seatId);
-    if (deleted && this.onSeatChange) {
-      this.onSeatChange({ ...seat, status: "offline" });
+    if (deleted && this.onSeatRemove) {
+      this.onSeatRemove(seatId);
     }
     return deleted;
   }
@@ -100,6 +101,20 @@ export class SeatRegistry {
   }
 
   /**
+   * Toggle whether a seat is administratively disabled from receiving tasks.
+   */
+  setDisabled(seatId: string, disabled: boolean): SeatEntry {
+    const seat = this.seats.get(seatId);
+    if (!seat) {
+      throw new UnknownSeatError(`Seat ${seatId} is not registered`, seatId);
+    }
+    seat.disabled = disabled ? true : undefined;
+    seat.lastSeenAt = new Date().toISOString();
+    this.onSeatChange?.(seat);
+    return seat;
+  }
+
+  /**
    * Deduce seat status from AgentEvent.
    */
   applyEvent(event: AgentEvent): void {
@@ -129,6 +144,7 @@ export class SeatRegistry {
     if (opts?.cwd) {
       seat.cwd = opts.cwd;
     }
+    seat.contextUsed = 0;
     // Only attempt harness reset if seat is online/idle
     if (seat.status !== "offline") {
       const adapter = this.adapters.get(seat.adapterId);
@@ -148,6 +164,7 @@ export class SeatRegistry {
       if (opts?.cwd) {
         seat.cwd = opts.cwd;
       }
+      seat.contextUsed = 0;
       if (seat.status !== "offline") {
         const adapter = this.adapters.get(seat.adapterId);
         if (adapter?.resetHarnessSession) {

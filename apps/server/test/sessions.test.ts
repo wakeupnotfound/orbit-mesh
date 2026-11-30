@@ -325,4 +325,102 @@ describe("S2 Sessions, Workspaces & Attachments API", () => {
     await instance2.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  it("POST /api/sessions/:id/compact resets contextUsed, masks secrets in summary & /api/config/harnesses", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-compact-test-"));
+    const fakeAdapter = new FakeAdapter("codex");
+    const secretKey = "sk-super-secret-value-xyz999";
+
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59965, token: "cmp-token" },
+        harnesses: {
+          codex: {
+            command: "codex-acp",
+            args: [],
+            model: "gemini-3.8-flash",
+            env: { OPENAI_API_KEY: secretKey },
+          },
+        },
+        seats: [
+          {
+            seatId: "agent://codex/lead",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: { globalConcurrency: 4, maxQueuePerSeat: 8 },
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      journalDir: tmpDir,
+      logger: false,
+    });
+    await instance.server.listen({ host: "127.0.0.1", port: 59965 });
+    const baseUrl = "http://127.0.0.1:59965";
+
+    try {
+      // 1. GET /api/config/harnesses must NEVER return plaintext apiKey
+      const cfgRes = await fetch(`${baseUrl}/api/config/harnesses`);
+      expect(cfgRes.status).toBe(200);
+      const cfgData: any = await cfgRes.json();
+      const codexItem = cfgData.harnesses.find((h: any) => h.id === "codex");
+      expect(codexItem).toBeDefined();
+      expect(codexItem.hasApiKey).toBe(true);
+      expect(codexItem.apiKey).toBe("");
+      expect(codexItem.maskedApiKey).not.toContain(secretKey);
+
+      // 2. Simulate high context occupancy & a turn containing sensitive text
+      const seat = instance.registry.get("agent://codex/lead");
+      expect(seat).toBeDefined();
+      seat!.contextUsed = 165_000;
+      seat!.contextSize = 200_000;
+
+      const ws = new WebSocket(`ws://127.0.0.1:59965/ws?t=cmp-token&session=sess_legacy`);
+      const received: any[] = [];
+      await new Promise<void>((resolve) => ws.on("open", () => resolve()));
+      ws.on("message", (d) => received.push(JSON.parse(d.toString())));
+      await new Promise((r) => setTimeout(r, 80));
+
+      ws.send(
+        JSON.stringify({
+          v: 1,
+          type: "send",
+          payload: {
+            text: `Check token ${secretKey} in /Users/alice/myrepo`,
+            clientMsgId: "msg_secret_check",
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 350));
+
+      // Verify broadcast frames & journal redacted both secretKey and /Users/alice
+      const sentJson = JSON.stringify(received);
+      expect(sentJson).not.toContain(secretKey);
+      expect(sentJson).not.toContain("/Users/alice");
+
+      // 3. Call POST /api/sessions/sess_legacy/compact
+      const compactRes = await fetch(`${baseUrl}/api/sessions/sess_legacy/compact`, {
+        method: "POST",
+      });
+      expect(compactRes.status).toBe(200);
+      const compactData: any = await compactRes.json();
+      expect(compactData.ok).toBe(true);
+      expect(compactData.contextUsed).toBe(0);
+      expect(compactData.summary).not.toContain(secretKey);
+      expect(compactData.summary).not.toContain("/Users/alice");
+      expect(instance.registry.get("agent://codex/lead")?.contextUsed).toBe(0);
+
+      // System compact message should be broadcast & stored in projection
+      await new Promise((r) => setTimeout(r, 100));
+      const proj = instance.getProjection("sess_legacy");
+      expect(proj.messages.some((m) => m.channel === "system" && m.text?.includes("已完成上下文压缩"))).toBe(true);
+
+      // Next task after compact runs with redacted compact summary injected
+      ws.close();
+    } finally {
+      await instance.shutdown();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

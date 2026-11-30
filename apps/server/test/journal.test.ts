@@ -289,4 +289,27 @@ describe("M1 Event Sourcing & Crash-Consistent Journal", () => {
     await instance2.shutdown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  it("tolerates legacy 1-step seq inversion without truncating subsequent records and computes global maxSeq", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-journal-inv-"));
+    const journal = new JournalStore({ dir: tmpDir, filename: "inverted-events.jsonl" });
+    journal.init();
+
+    // Simulate legacy re-entrant seq inversion: seq 4 written after seq 5, followed by seq 6..10
+    const lines = [
+      { seq: 1, ts: "2026-11-18T10:00:01.000Z", bootId: "b1", frame: { v: 1, seq: 1, type: "chat", payload: { id: "u1", sender: "You", channel: "user", text: "hi", timestamp: "10:00:01" } } },
+      { seq: 5, ts: "2026-11-18T10:00:02.000Z", bootId: "b1", frame: { v: 1, seq: 5, type: "seat", payload: { seatId: "agent://codex/lead", harness: "codex", role: "lead", status: "idle" } } },
+      { seq: 4, ts: "2026-11-18T10:00:02.001Z", bootId: "b1", frame: { v: 1, seq: 4, type: "event", payload: { type: "run.finished", runId: "r1", status: "ok" } } },
+      { seq: 10, ts: "2026-11-18T10:00:03.000Z", bootId: "b1", frame: { v: 1, seq: 10, type: "chat", payload: { id: "u2", sender: "You", channel: "user", text: "after inversion", timestamp: "10:00:03" } } },
+    ];
+    fs.writeFileSync(journal.filePath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
+
+    const { records, maxSeq } = journal.readValidRecords();
+    expect(records.length).toBe(4);
+    expect(maxSeq).toBe(10);
+    expect((records[3]!.frame.payload as any).text).toBe("after inversion");
+
+    journal.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
 });

@@ -27,6 +27,7 @@ export class Dispatcher {
   private readonly tasks = new Map<string, TaskRecord>();
   private readonly activeRunsBySeat = new Map<string, ActiveRunContext>();
   private readonly activeRunsByTask = new Map<string, ActiveRunContext>();
+  private readonly reloadingSeats = new Set<string>();
   private readonly runIdToTaskId = new Map<string, string>();
   private readonly finishListeners = new Map<
     string,
@@ -34,6 +35,7 @@ export class Dispatcher {
   >();
 
   public onTaskStateChange?: (task: TaskRecord) => void;
+  public onSeatIdle?: (seatId: string) => Promise<void> | void;
 
   constructor(
     registry: SeatRegistry,
@@ -81,7 +83,11 @@ export class Dispatcher {
           if (seat) {
             seat.contextUsed = event.usage.contextUsed ?? seat.contextUsed;
             seat.contextSize = event.usage.contextSize ?? seat.contextSize;
-            this.registry.onSeatChange?.(seat);
+            // Defer seat frame emission so run.finished (seq N) always journals & broadcasts
+            // strictly before the derived seat update (seq N+1).
+            queueMicrotask(() => {
+              this.registry.onSeatChange?.(seat);
+            });
           }
         }
       } else if (event.type === "adapter.warn" && event.code === "harness.model_detected" && event.runId) {
@@ -91,7 +97,9 @@ export class Dispatcher {
           const seat = this.registry.get(task.envelope.to);
           if (seat) {
             seat.actualModel = event.message;
-            this.registry.onSeatChange?.(seat);
+            queueMicrotask(() => {
+              this.registry.onSeatChange?.(seat);
+            });
           }
         }
       }
@@ -170,14 +178,28 @@ export class Dispatcher {
         continue;
       }
 
-      // Check if seat already has a running task (per-seat single flight)
-      if (this.activeRunsBySeat.has(seatId)) {
+      // Check if seat already has a running task or is mid-reload (per-seat single flight)
+      if (this.activeRunsBySeat.has(seatId) || this.reloadingSeats.has(seatId)) {
+        continue;
+      }
+
+      const seatEntry = this.registry.get(seatId);
+      if (seatEntry && (seatEntry.disabled || seatEntry.status === "offline")) {
+        const failReason = seatEntry.disabled
+          ? `Seat ${seatId} is currently disabled (禁止调用)`
+          : `Seat ${seatId} is offline`;
+        while (queue.length > 0) {
+          const rejectedTask = queue.shift()!;
+          this.finishTask(rejectedTask, "failed", failReason);
+        }
         continue;
       }
 
       const task = queue.shift()!;
       task.state = "running";
       task.startedAt = new Date().toISOString();
+      task.deadlineAt =
+        Date.now() + (task.envelope.constraints.deadlineMs ?? 15 * 60_000);
       this.onTaskStateChange?.(task);
 
       const runCtx: any = {
@@ -203,6 +225,20 @@ export class Dispatcher {
       this.activeRunsBySeat.delete(seatId);
       this.activeRunsByTask.delete(task.envelope.taskId);
       this.finishTask(task, "failed", `Seat ${seatId} not found in registry`);
+      this.schedule();
+      return;
+    }
+
+    if (seatEntry.disabled || seatEntry.status === "offline") {
+      this.activeRunsBySeat.delete(seatId);
+      this.activeRunsByTask.delete(task.envelope.taskId);
+      this.finishTask(
+        task,
+        "failed",
+        seatEntry.disabled
+          ? `Seat ${seatId} is currently disabled (禁止调用)`
+          : `Seat ${seatId} is offline`
+      );
       this.schedule();
       return;
     }
@@ -263,7 +299,17 @@ export class Dispatcher {
         }
         this.activeRunsBySeat.delete(seatId);
         this.activeRunsByTask.delete(task.envelope.taskId);
-        this.schedule();
+        if (this.onSeatIdle) {
+          this.reloadingSeats.add(seatId);
+          Promise.resolve(this.onSeatIdle(seatId))
+            .catch(() => {})
+            .finally(() => {
+              this.reloadingSeats.delete(seatId);
+              this.schedule();
+            });
+        } else {
+          this.schedule();
+        }
       });
   }
 

@@ -9,7 +9,10 @@ import {
   SeatIdSchema,
   SeatSchema,
   TaskEnvelopeSchema,
-} from "../src/schemas.js";
+  redactSensitiveText,
+  redactSensitiveValue,
+  collectSecretsFromConfig,
+} from "../src/index.js";
 
 describe("SeatId", () => {
   it("接受 agent://harness/name", () => {
@@ -308,5 +311,62 @@ describe("ServerFrame & ClientFrame (C1)", () => {
       payload: { approvalId: "appr_1", optionId: "allow" },
     });
     expect(approval.type).toBe("approval");
+
+    const cancel = ClientFrameSchema.parse({
+      v: 1,
+      type: "cancel",
+      payload: { sessionId: "sess_1", reason: "用户手动暂停" },
+    });
+    expect(cancel.type).toBe("cancel");
+    expect((cancel as any).payload.reason).toBe("用户手动暂停");
+  });
+});
+
+describe("redactSensitiveText & redactSensitiveValue", () => {
+  it("遮蔽 Bearer 头、sk- 密钥、环境变量、URL 查询参数与用户主目录", () => {
+    const cmd =
+      'curl -s -H "Authorization: Bearer sk-tp-MjE2LTabc1234567890" https://api.example.com/v1?t=orbit-secret-999 --data \'{"apiKey":"my-json-secret-value","totalTokens":1024}\'';
+    const redacted = redactSensitiveText(cmd);
+    expect(redacted).not.toContain("sk-tp-MjE2LTabc1234567890");
+    expect(redacted).not.toContain("orbit-secret-999");
+    expect(redacted).not.toContain("my-json-secret-value");
+    expect(redacted).toContain("Authorization: Bearer [REDACTED]");
+    expect(redacted).toContain("?t=[REDACTED]");
+    expect(redacted).toContain('"totalTokens":1024');
+
+    const envText = "DEEPSEEK_API_KEY=sk-1234567890abcdef workdir=/Users/alice/Documents/repo";
+    const redactedEnv = redactSensitiveText(envText);
+    expect(redactedEnv).toBe("DEEPSEEK_API_KEY=[REDACTED] workdir=~/Documents/repo");
+  });
+
+  it("收集配置密钥并在结构化对象中遮蔽（保留功能性 workspace/cwd 字段）", () => {
+    const secrets = collectSecretsFromConfig(
+      {
+        harnesses: {
+          dsh: { apiKey: "custom-secret-alpha-9876", env: { CUSTOM_TOKEN: "tok-beta-123456" } },
+        },
+      },
+      "daemon-token-xyz",
+    );
+    expect(secrets).toContain("custom-secret-alpha-9876");
+    expect(secrets).toContain("tok-beta-123456");
+    expect(secrets).toContain("daemon-token-xyz");
+
+    const frame = redactSensitiveValue(
+      {
+        type: "tool.call",
+        workspace: "/Users/alice/Projects/orbit-mesh",
+        input: {
+          command: "echo custom-secret-alpha-9876 && ls /Users/alice/Projects/orbit-mesh",
+          token: "bearer-nested-tok",
+        },
+        usage: { inputTokens: 120, totalTokens: 150 },
+      },
+      { extraSecrets: secrets },
+    );
+    expect(frame.workspace).toBe("/Users/alice/Projects/orbit-mesh");
+    expect(frame.input.command).toBe("echo [REDACTED] && ls ~/Projects/orbit-mesh");
+    expect(frame.input.token).toBe("[REDACTED]");
+    expect(frame.usage.totalTokens).toBe(150);
   });
 });

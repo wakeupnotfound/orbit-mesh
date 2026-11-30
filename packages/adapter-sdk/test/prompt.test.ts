@@ -141,7 +141,7 @@ describe("renderPrompt Golden Tests (A5-2)", () => {
       from: "agent://claude-code/lead",
       to: "agent://hermes/worker-1",
       intent: "delegate",
-      goal: "处理带有 \"引号\", '单引号', \n换行符与 🚀 各种符号",
+      goal: "处理带有 \"引号\", '单引号', \n换行符与 «Ω» 各种符号",
       createdAt: "2026-10-31T10:00:00Z",
       context: {
         nestedPayload: { key: "value with \"quotes\"" },
@@ -155,7 +155,7 @@ describe("renderPrompt Golden Tests (A5-2)", () => {
     };
 
     const rendered = renderPrompt(task, baseSeat);
-    expect(rendered).toContain("处理带有 \"引号\", '单引号', \n换行符与 🚀 各种符号");
+    expect(rendered).toContain("处理带有 \"引号\", '单引号', \n换行符与 «Ω» 各种符号");
     expect(rendered).toContain('nestedPayload：{"key":"value with \\\"quotes\\\""}');
 
     // Verify P2-4: Malicious context header was escaped and indented, cannot become a top-level header
@@ -188,7 +188,48 @@ describe("renderPrompt Golden Tests (A5-2)", () => {
     };
 
     const rendered = renderPrompt(task, leadSeat);
+    expect(rendered).toContain("架构设计、任务规划与最终验收");
+    expect(rendered).toContain("mesh.delegate");
     expect(rendered).toContain("子 Agent 的回报是素材，不是结论");
     expect(rendered).toContain("禁止原样转贴");
+    expect(rendered).toContain("亲自接管");
+    expect(rendered).toContain("suggestLeaderTakeover");
+
+    const workerRendered = renderPrompt(task, {
+      ...leadSeat,
+      seatId: "agent://hermes/worker-1",
+      role: "worker",
+    });
+    expect(workerRendered).not.toContain("亲自接管");
+    expect(workerRendered).not.toContain("子 Agent 的回报是素材，不是结论");
+  });
+
+  it("appends A2UI v1.0 prompt snippet when includeA2ui is enabled", () => {
+    const mcpSeat: SeatSpec = {
+      seatId: "agent://claude-code/lead",
+      harness: "claude-code",
+      cwd: "/Users/test/workspace",
+      role: "lead",
+      mcpServers: [
+        { type: "http", name: "orbit-mesh", url: "http://127.0.0.1:8787/mcp", headers: [] },
+      ],
+    };
+    const task: TaskEnvelope = {
+      taskId: "tsk_ui",
+      from: "agent://user/console",
+      to: "agent://claude-code/lead",
+      intent: "ask",
+      goal: "Render dashboard",
+      createdAt: "2026-10-31T10:00:00Z",
+      context: {},
+      constraints: {
+        deadlineMs: 900000,
+        maxHops: 2,
+      },
+    };
+    const rendered = renderPrompt(task, mcpSeat, { includeA2ui: true });
+    expect(rendered).toContain("Interactive UI (A2UI v1.0)");
+    expect(rendered).toContain("mesh.render_ui");
+    expect(rendered).toContain("<a2ui>");
   });
 });

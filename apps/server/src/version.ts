@@ -6,6 +6,7 @@ export interface HarnessView {
   id: string;
   name: string;
   configured: boolean;
+  disabled?: boolean;
   status: "ok" | "missing" | "error";
   cliVersion?: string;
   adapterName?: string;
@@ -18,6 +19,7 @@ export interface HarnessView {
 export interface KnownHarnessMeta {
   id: string;
   name: string;
+  defaultModel: string;
   defaultVersionCommand: string[];
   installCommand: string;
 }
@@ -26,18 +28,21 @@ export const KNOWN_HARNESSES: KnownHarnessMeta[] = [
   {
     id: "claude-code",
     name: "Claude Code",
+    defaultModel: "claude-sonnet-5-5",
     defaultVersionCommand: ["claude", "--version"],
     installCommand: "npm install -g @anthropic-ai/claude-code",
   },
   {
     id: "codex",
     name: "Codex",
+    defaultModel: "gemini-3.8-flash",
     defaultVersionCommand: ["codex", "--version"],
     installCommand: "brew install codex",
   },
   {
     id: "dsh",
     name: "DeepSeek Harness",
+    defaultModel: "deepseek-chat",
     defaultVersionCommand: [
       "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
       "--version",
@@ -47,14 +52,23 @@ export const KNOWN_HARNESSES: KnownHarnessMeta[] = [
   {
     id: "opencode",
     name: "OpenCode",
+    defaultModel: "auto",
     defaultVersionCommand: ["opencode", "--version"],
     installCommand: "npm install -g opencode",
   },
   {
     id: "openclaw",
     name: "OpenClaw",
+    defaultModel: "auto",
     defaultVersionCommand: ["openclaw", "--version"],
     installCommand: "npm install -g openclaw",
+  },
+  {
+    id: "hermes",
+    name: "Hermes",
+    defaultModel: "auto",
+    defaultVersionCommand: ["hermes", "--version"],
+    installCommand: "npm install -g hermes",
   },
 ];
 
@@ -221,6 +235,16 @@ export class HarnessVersionService {
     return this.pendingPromise;
   }
 
+  /** Update cached views' configured/disabled flags after runtime config changes without re-probing. */
+  syncConfigState(config: OrbitConfig): void {
+    if (!this.cache) return;
+    for (const view of this.cache.views) {
+      const harnessCfg = config.harnesses[view.id];
+      view.configured = Boolean(harnessCfg);
+      view.disabled = harnessCfg?.disabled ? true : undefined;
+    }
+  }
+
   private async probeAll(
     config: OrbitConfig,
     registry: SeatRegistry
@@ -250,6 +274,7 @@ export class HarnessVersionService {
         id: meta.id,
         name: meta.name,
         configured: isConfigured,
+        disabled: harnessCfg?.disabled ? true : undefined,
         status: probe.status,
         cliVersion: probe.cliVersion,
         adapterName,

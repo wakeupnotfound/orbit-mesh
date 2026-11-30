@@ -36,3 +36,20 @@ execSync(`bun build --compile apps/server/src/index.ts --outfile "${outPath}"`, 
 
 const stat = fs.statSync(outPath);
 console.log(`[build-sidecar] Successfully built: ${outName} (${(stat.size / 1024 / 1024).toFixed(1)} MB)`);
+
+const debugTargetDir = path.resolve(import.meta.dirname, "../src-tauri/target/debug");
+if (fs.existsSync(debugTargetDir)) {
+  const debugBinName = `orbit-server${platform === "win32" ? ".exe" : ""}`;
+  const debugBinPath = path.join(debugTargetDir, debugBinName);
+  fs.copyFileSync(outPath, debugBinPath);
+  fs.chmodSync(debugBinPath, 0o755);
+  console.log(`[build-sidecar] Synced debug sidecar to ${debugBinPath}`);
+
+  const webDistDir = path.resolve(projectRoot, "apps/web/dist");
+  const debugWebDir = path.join(debugTargetDir, "web");
+  if (fs.existsSync(webDistDir)) {
+    fs.rmSync(debugWebDir, { recursive: true, force: true });
+    fs.cpSync(webDistDir, debugWebDir, { recursive: true });
+    console.log(`[build-sidecar] Synced web dist to ${debugWebDir}`);
+  }
+}

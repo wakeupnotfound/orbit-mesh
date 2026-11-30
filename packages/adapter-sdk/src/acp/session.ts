@@ -13,8 +13,14 @@ export interface AcpSessionOptions {
   permissionTimeoutMs?: number;
 }
 
+export interface AcpSessionModelsInfo {
+  currentModelId?: string;
+  availableModels?: Array<{ modelId?: string; name?: string }>;
+}
+
 export class AcpSession {
   readonly id: string;
+  readonly initialModels?: AcpSessionModelsInfo;
   private readonly connection: AcpConnection;
   private readonly onDestroy?: () => void;
   private readonly options: AcpSessionOptions;
@@ -29,12 +35,14 @@ export class AcpSession {
     id: string,
     connection: AcpConnection,
     onDestroy?: () => void,
-    options: AcpSessionOptions = {}
+    options: AcpSessionOptions = {},
+    initialModels?: AcpSessionModelsInfo
   ) {
     this.id = id;
     this.connection = connection;
     this.onDestroy = onDestroy;
     this.options = options;
+    this.initialModels = initialModels;
   }
 
   onUpdate(fn: (update: AcpUpdate) => void): () => void {
@@ -128,6 +136,20 @@ export class AcpSession {
     if (this.cancelCallback) {
       this.cancelCallback();
     }
+  }
+
+  async setModel(modelId: string, opts?: { timeoutMs?: number }): Promise<void> {
+    if (!modelId || !this.connection.alive) {
+      return;
+    }
+    await this.connection.request(
+      "session/set_model",
+      {
+        sessionId: this.id,
+        modelId,
+      },
+      { timeoutMs: opts?.timeoutMs ?? 5000 }
+    );
   }
 
   async close(): Promise<void> {

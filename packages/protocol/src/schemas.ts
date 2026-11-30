@@ -118,11 +118,26 @@ export type AgentReport = z.infer<typeof AgentReportSchema>;
 export const UsageSchema = z.object({
   inputTokens: z.number().int().nonnegative().optional(),
   outputTokens: z.number().int().nonnegative().optional(),
+  cacheReadTokens: z.number().int().nonnegative().optional(),
+  cacheCreationTokens: z.number().int().nonnegative().optional(),
+  totalTokens: z.number().int().nonnegative().optional(),
   durationMs: z.number().int().nonnegative().optional(),
   costUsd: z.number().nonnegative().optional(),
   contextUsed: z.number().int().nonnegative().optional(),
   contextSize: z.number().int().nonnegative().optional(),
 });
+
+export const SessionTelemetrySchema = z.object({
+  totalInputTokens: z.number().int().nonnegative(),
+  totalOutputTokens: z.number().int().nonnegative(),
+  cacheReadTokens: z.number().int().nonnegative(),
+  cacheCreationTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative(),
+  outputDurationMs: z.number().int().nonnegative(),
+  costUsd: z.number().nonnegative(),
+  runCount: z.number().int().nonnegative(),
+});
+export type SessionTelemetry = z.infer<typeof SessionTelemetrySchema>;
 
 const runId = z.string().min(1);
 
@@ -164,6 +179,15 @@ export const AgentEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("report"), runId, report: AgentReportSchema }),
   z.object({
+    type: z.literal("a2ui.messages"),
+    runId: z.string().min(1).optional(),
+    taskId: z.string().min(1).optional(),
+    seatId: SeatIdSchema.optional(),
+    surfaceId: z.string().min(1),
+    title: z.string().optional(),
+    messages: z.array(z.record(z.string(), z.unknown())).min(1),
+  }),
+  z.object({
     type: z.literal("run.finished"),
     runId,
     status: RunStatusSchema,
@@ -181,6 +205,7 @@ export const SeatViewSchema = z.object({
   harness: HarnessKindSchema,
   role: SeatRoleSchema,
   status: SeatStatusSchema,
+  disabled: z.boolean().optional(),
   label: z.string().optional(),
   model: z.string().optional(),
   actualModel: z.string().optional(),
@@ -214,6 +239,11 @@ export const ChatMessageSchema = z.object({
   taskId: z.string().optional(),
   clientMsgId: z.string().optional(), // S7: for local echo deduplication
   sender: z.string().min(1),
+  senderSeatId: z.string().optional(),
+  senderRole: SeatRoleSchema.optional(),
+  senderHarness: HarnessKindSchema.optional(),
+  mentions: z.array(z.string()).optional(),
+  replyToTaskId: z.string().optional(),
   channel: z.enum(["user", "assistant", "thought", "system"]).optional(),
   text: z.string().optional(),
   attachments: z.array(AttachmentSchema).optional(),
@@ -237,15 +267,46 @@ export const ChatMessageSchema = z.object({
   delegation: z
     .object({
       taskId: z.string(),
+      fromSeatId: z.string().optional(),
       toSeatId: z.string(),
+      goal: z.string().optional(),
       status: z.enum(["running", "done", "failed"]),
       startedAt: z.number(),
       summary: z.string().optional(),
+      error: z.string().optional(),
+    })
+    .optional(),
+  a2uiSurfaces: z.array(z.string()).optional(),
+  a2uiAction: z
+    .object({
+      surfaceId: z.string(),
+      actionName: z.string(),
+      sourceComponentId: z.string().optional(),
+      context: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
+  edited: z.boolean().optional(),
+  recalled: z
+    .object({
+      messageId: z.string().min(1),
+      originalText: z.string().optional(),
     })
     .optional(),
   timestamp: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export const A2uiSurfaceStateSchema = z.object({
+  surfaceId: z.string().min(1),
+  catalogId: z.string().optional(),
+  title: z.string().optional(),
+  sourceSeatId: z.string().optional(),
+  taskId: z.string().optional(),
+  runId: z.string().optional(),
+  messages: z.array(z.record(z.string(), z.unknown())),
+  updatedAt: z.string().optional(),
+});
+export type A2uiSurfaceState = z.infer<typeof A2uiSurfaceStateSchema>;
 
 export const ServerFrameSchema = z.discriminatedUnion("type", [
   z.object({
@@ -268,7 +329,13 @@ export const ServerFrameSchema = z.discriminatedUnion("type", [
       lastSeq: z.number().int().nonnegative(),
       messages: z.array(ChatMessageSchema).optional(),
       subThreads: z.record(z.string(), z.array(ChatMessageSchema)).optional(),
+      a2uiSurfaces: z.record(z.string(), A2uiSurfaceStateSchema).optional(),
+      runSeatMap: z.record(z.string(), z.string()).optional(),
+      runTaskMap: z.record(z.string(), z.string()).optional(),
+      sessionMetrics: SessionTelemetrySchema.optional(),
       hasMore: z.boolean().optional(),
+      isSubmitting: z.boolean().optional(),
+      activeRunStartedAt: z.number().nullish().optional(),
     }),
   }),
   z.object({
@@ -306,8 +373,28 @@ export const ServerFrameSchema = z.discriminatedUnion("type", [
     v: z.literal(1),
     seq: z.number().int().nonnegative(),
     sessionId: z.string().optional(),
+    type: z.literal("seat.removed"),
+    payload: z.object({ seatId: z.string().min(1) }),
+  }),
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
     type: z.literal("chat"),
     payload: ChatMessageSchema,
+  }),
+  z.object({
+    v: z.literal(1),
+    seq: z.number().int().nonnegative(),
+    sessionId: z.string().optional(),
+    type: z.literal("chat.rewind"),
+    payload: z.object({
+      targetMessageId: z.string().min(1),
+      targetClientMsgId: z.string().optional(),
+      action: z.enum(["recall", "edit"]),
+      recalledText: z.string().optional(),
+      timestamp: z.string().optional(),
+    }),
   }),
 ]);
 export type ServerFrame = z.infer<typeof ServerFrameSchema>;
@@ -321,6 +408,28 @@ export const ClientFrameSchema = z.discriminatedUnion("type", [
       clientMsgId: z.string().optional(),
       sessionId: z.string().optional(),
       attachments: z.array(z.string()).optional(),
+      mentions: z.array(z.string()).optional(),
+    }),
+  }),
+  z.object({
+    v: z.literal(1),
+    type: z.literal("message.recall"),
+    payload: z.object({
+      messageId: z.string().min(1),
+      clientMsgId: z.string().optional(),
+      sessionId: z.string().optional(),
+    }),
+  }),
+  z.object({
+    v: z.literal(1),
+    type: z.literal("message.edit"),
+    payload: z.object({
+      messageId: z.string().min(1),
+      clientMsgId: z.string().optional(),
+      text: z.string().default(""),
+      newClientMsgId: z.string().optional(),
+      sessionId: z.string().optional(),
+      mentions: z.array(z.string()).optional(),
     }),
   }),
   z.object({
@@ -339,6 +448,30 @@ export const ClientFrameSchema = z.discriminatedUnion("type", [
     payload: z.object({
       beforeSeq: z.number().int().positive(),
       limit: z.number().int().positive().default(50),
+    }),
+  }),
+  z.object({
+    v: z.literal(1),
+    type: z.literal("cancel"),
+    payload: z.object({
+      sessionId: z.string().optional(),
+      seatId: z.string().optional(),
+      taskId: z.string().optional(),
+      reason: z.string().optional(),
+    }),
+  }),
+  z.object({
+    v: z.literal(1),
+    type: z.literal("a2ui.action"),
+    payload: z.object({
+      surfaceId: z.string().min(1),
+      name: z.string().min(1),
+      sourceComponentId: z.string().min(1),
+      context: z.record(z.string(), z.unknown()).default({}),
+      sessionId: z.string().optional(),
+      taskId: z.string().optional(),
+      targetSeatId: z.string().optional(),
+      clientMsgId: z.string().optional(),
     }),
   }),
 ]);

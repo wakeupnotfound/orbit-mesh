@@ -196,4 +196,53 @@ describe("TaskRouter (B1-3)", () => {
       expect(err.chain.length).toBeGreaterThan(0);
     }
   });
+
+  it("isolates console root prompts across sessions and repeat turns without cross-session hijacking", () => {
+    const reg = setupRegistry();
+    const router = new TaskRouter(reg);
+
+    // Same user text sent in two different sessions must produce distinct tasks with distinct sessionIds
+    const s1Task = router.createTask({
+      from: "agent://user/console",
+      to: "agent://codex/lead",
+      intent: "ask",
+      goal: "你好",
+      sessionId: "sess_1",
+      clientMsgId: "cmsg_1",
+    });
+    const s2Task = router.createTask({
+      from: "agent://user/console",
+      to: "agent://codex/lead",
+      intent: "ask",
+      goal: "你好",
+      sessionId: "sess_2",
+      clientMsgId: "cmsg_2",
+    });
+
+    expect(s1Task.taskId).not.toBe(s2Task.taskId);
+    expect(s1Task.sessionId).toBe("sess_1");
+    expect(s2Task.sessionId).toBe("sess_2");
+
+    // Re-sending identical text in the same session with a new clientMsgId (e.g. retry or edit) creates a fresh task
+    const retryTask = router.createTask({
+      from: "agent://user/console",
+      to: "agent://codex/lead",
+      intent: "ask",
+      goal: "你好",
+      sessionId: "sess_1",
+      clientMsgId: "cmsg_3",
+    });
+    expect(retryTask.taskId).not.toBe(s1Task.taskId);
+
+    // Duplicate delivery with the EXACT same clientMsgId in the same session remains idempotent
+    const dupTask = router.createTask({
+      from: "agent://user/console",
+      to: "agent://codex/lead",
+      intent: "ask",
+      goal: "你好",
+      sessionId: "sess_1",
+      clientMsgId: "cmsg_3",
+    });
+    expect(dupTask.taskId).toBe(retryTask.taskId);
+  });
 });

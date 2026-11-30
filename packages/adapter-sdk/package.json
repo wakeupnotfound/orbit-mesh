@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@orbit/a2ui": "*",
     "@orbit/protocol": "*",
     "zod": "^4.6.7"
   }

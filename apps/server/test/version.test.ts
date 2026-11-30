@@ -3,6 +3,7 @@ import {
   parseVersionFromOutput,
   probeCliVersion,
   HarnessVersionService,
+  KNOWN_HARNESSES,
 } from "../src/version.js";
 import { SeatRegistry } from "@orbit/orchestrator";
 
@@ -58,7 +59,7 @@ codex-cli 0.153.4`;
 
     // First probe: populates cache
     const views1 = await service.getHarnessViews(config as any, registry);
-    expect(views1.length).toBe(5);
+    expect(views1.length).toBe(KNOWN_HARNESSES.length);
     const codexView1 = views1.find((v) => v.id === "codex");
     expect(codexView1?.status).toBe("ok");
     expect(codexView1?.cliVersion).toBe("0.153.4");
@@ -70,6 +71,6 @@ codex-cli 0.153.4`;
     // Force refresh: produces new results
     const views3 = await service.getHarnessViews(config as any, registry, true);
     expect(views3).not.toBe(views1);
-    expect(views3.length).toBe(5);
+    expect(views3.length).toBe(KNOWN_HARNESSES.length);
   });
 });

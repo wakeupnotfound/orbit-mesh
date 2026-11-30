@@ -7,6 +7,8 @@ export class EventBus {
   private readonly subscribers = new Set<
     (event: AgentEvent, seq: number) => void
   >();
+  private isDispatching = false;
+  private readonly pendingEmits: Array<AgentEvent & { seq?: number }> = [];
 
   constructor(maxBufferSize = 1000) {
     this.maxBufferSize = maxBufferSize;
@@ -25,6 +27,24 @@ export class EventBus {
   }
 
   emit(event: AgentEvent & { seq?: number }): void {
+    if (this.isDispatching) {
+      this.pendingEmits.push(event);
+      return;
+    }
+
+    this.isDispatching = true;
+    try {
+      let nextEvent: (AgentEvent & { seq?: number }) | undefined = event;
+      while (nextEvent) {
+        this.dispatchOne(nextEvent);
+        nextEvent = this.pendingEmits.shift();
+      }
+    } finally {
+      this.isDispatching = false;
+    }
+  }
+
+  private dispatchOne(event: AgentEvent & { seq?: number }): void {
     const currentSeq = event.seq ?? ++this.seq;
     if (event.seq && event.seq > this.seq) {
       this.seq = event.seq;

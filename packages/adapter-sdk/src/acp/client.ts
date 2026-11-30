@@ -1,7 +1,7 @@
 import path from "node:path";
 import { AcpConnection, type AcpConnectionOptions } from "./connection.js";
 import { ProtocolVersionMismatchError, UnsupportedError } from "./errors.js";
-import { AcpSession } from "./session.js";
+import { AcpSession, type AcpSessionModelsInfo } from "./session.js";
 import type {
   AcpUpdate,
   InitializeInfo,
@@ -163,17 +163,23 @@ export class AcpClient {
       throw new Error(`cwd must be an absolute path, received: "${opts.cwd}"`);
     }
 
-    const res = await this.connection.request<{ sessionId: string }>(
-      "session/new",
-      {
-        cwd: opts.cwd,
-        mcpServers: this.normalizeMcpServers(opts.mcpServers),
-      }
-    );
-
-    const session = new AcpSession(res.sessionId, this.connection, () => {
-      this.sessions.delete(res.sessionId);
+    const res = await this.connection.request<{
+      sessionId: string;
+      models?: AcpSessionModelsInfo;
+    }>("session/new", {
+      cwd: opts.cwd,
+      mcpServers: this.normalizeMcpServers(opts.mcpServers),
     });
+
+    const session = new AcpSession(
+      res.sessionId,
+      this.connection,
+      () => {
+        this.sessions.delete(res.sessionId);
+      },
+      {},
+      res.models
+    );
 
     this.sessions.set(res.sessionId, session);
     return session;

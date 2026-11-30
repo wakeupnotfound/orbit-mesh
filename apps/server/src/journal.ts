@@ -91,7 +91,11 @@ export class JournalStore {
 
     const lines = content.split("\n");
     const records: JournalRecord[] = [];
-    let lastSeq = 0;
+    let lastSeqInBoot = 0;
+    let maxSeq = 0;
+    let lastBootId: string | undefined;
+    let skippedRollbacks = 0;
+    const seenBootSeq = new Set<string>();
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!.trim();
@@ -103,12 +107,26 @@ export class JournalStore {
           continue;
         }
 
-        // Validate strictly increasing sequence
-        if (parsed.seq <= lastSeq) {
-          console.warn(
-            `[journal] Sequence rollback detected at line ${i + 1} (seq ${parsed.seq} <= ${lastSeq}); truncating corrupted history`
-          );
-          break;
+        if (parsed.seq > maxSeq) {
+          maxSeq = parsed.seq;
+        }
+
+        if (parsed.bootId !== lastBootId) {
+          lastBootId = parsed.bootId;
+          lastSeqInBoot = 0;
+        }
+
+        // Tolerate historical 1-step re-entrant seq inversions or multi-boot restarts
+        // without truncating valid history or allowing future bus seqs to roll back.
+        const dedupeKey = `${parsed.bootId || "legacy"}:${parsed.seq}`;
+        if (seenBootSeq.has(dedupeKey)) {
+          continue;
+        }
+        seenBootSeq.add(dedupeKey);
+
+        if (parsed.seq <= lastSeqInBoot && parsed.seq < lastSeqInBoot - 1) {
+          skippedRollbacks++;
+          continue;
         }
 
         // S2-1: Migration fallback for legacy journals missing sessionId
@@ -116,7 +134,9 @@ export class JournalStore {
           parsed.sessionId = "sess_legacy";
         }
 
-        lastSeq = parsed.seq;
+        if (parsed.seq > lastSeqInBoot) {
+          lastSeqInBoot = parsed.seq;
+        }
         records.push(parsed);
       } catch (err: any) {
         // Tolerates incomplete trailing line (crash consistency)
@@ -132,7 +152,13 @@ export class JournalStore {
       }
     }
 
-    return { records, maxSeq: lastSeq };
+    if (skippedRollbacks > 0) {
+      console.warn(
+        `[journal] Skipped ${skippedRollbacks} out-of-order legacy rollback record(s) during replay`
+      );
+    }
+
+    return { records, maxSeq };
   }
 
   /**

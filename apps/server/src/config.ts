@@ -10,6 +10,7 @@ export const HarnessConfigSchema = z.object({
   versionCommand: z.array(z.string()).optional(),
   model: z.string().optional(),
   env: z.record(z.string(), z.string()).optional(),
+  disabled: z.boolean().optional(),
 });
 export type HarnessConfig = z.infer<typeof HarnessConfigSchema>;
 
@@ -21,6 +22,7 @@ export const SeatConfigSchema = z.object({
   label: z.string().optional(),
   model: z.string().optional(),
   env: z.record(z.string(), z.string()).optional(),
+  disabled: z.boolean().optional(),
 });
 export type SeatConfig = z.infer<typeof SeatConfigSchema>;
 

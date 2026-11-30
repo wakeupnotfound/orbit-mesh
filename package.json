@@ -10,7 +10,7 @@
   "scripts": {
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build -w @orbit/web && npm run build -w @orbit/server && npm run build -w @orbit/desktop",
     "start": "node apps/server/dist/index.js --config ./orbit.config.json",
     "desktop": "npm run dev -w @orbit/desktop",
     "desktop:build": "npm run build -w @orbit/desktop"

@@ -204,6 +204,9 @@ describe("MCP Playbook Tools (C2)", () => {
     const parsedSeats = JSON.parse(callList.body.result.content[0].text);
     expect(parsedSeats.seats.length).toBe(2);
     expect(parsedSeats.seats[0].id).toBe("agent://codex/lead");
+    expect(parsedSeats.availableWorkerCount).toBe(1);
+    expect(parsedSeats.availableWorkers).toHaveLength(1);
+    expect(parsedSeats.availableWorkers[0].id).toBe("agent://hermes/worker-1");
 
     await instance.shutdown();
   });
@@ -376,6 +379,166 @@ describe("MCP Playbook Tools (C2)", () => {
     expect(capturedMcpServers[0].name).toBe("orbit-mesh");
     expect(capturedMcpServers[0].url).toContain("/mcp?seat=");
     expect(Array.isArray(capturedMcpServers[0].headers)).toBe(true);
+
+    await instance.shutdown();
+  });
+
+  it("mesh.render_ui compiles Express DSL and emits validated a2ui.messages on EventBus", async () => {
+    const fakeAdapter = new FakeAdapter("codex");
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59985, token: "a2ui-mcp-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/lead",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+        ],
+        dispatcher: {},
+      },
+      adaptersOverride: new Map([["codex", fakeAdapter]]),
+      logger: false,
+    });
+
+    await instance.server.listen({ host: "127.0.0.1", port: 59985 });
+
+    const emitted: any[] = [];
+    instance.bus.subscribe((event) => {
+      if (event.type === "a2ui.messages") {
+        emitted.push(event);
+      }
+    });
+
+    const mcpUrl = "http://127.0.0.1:59985/mcp?seat=agent://codex/lead&t=a2ui-mcp-token";
+    const sessionId = await initMcpSession(mcpUrl);
+
+    const listRes = await callMcp(
+      mcpUrl,
+      { jsonrpc: "2.0", id: 1, method: "tools/list" },
+      sessionId
+    );
+    const toolNames = listRes.body.result.tools.map((t: any) => t.name);
+    expect(toolNames).toContain("mesh.render_ui");
+
+    const callRes = await callMcp(
+      mcpUrl,
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "mesh.render_ui",
+          arguments: {
+            surfaceId: "mcp-card-1",
+            title: "Build Report",
+            express: 't1 = Text("All good", "body")\nroot = Card(t1)',
+          },
+        },
+      },
+      sessionId
+    );
+
+    expect(callRes.body.result.isError).toBe(false);
+    const parsed = JSON.parse(callRes.body.result.content[0].text);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.surfaces[0].surfaceId).toBe("mcp-card-1");
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].surfaceId).toBe("mcp-card-1");
+    expect(emitted[0].messages[0].version).toBe("1.0");
+
+    await instance.shutdown();
+  });
+
+  it("signals suggestLeaderTakeover after repeated worker delegation failures", async () => {
+    const leadAdapter = new FakeAdapter("codex");
+    const failingWorkerAdapter = new FakeAdapter("hermes", {
+      delayMs: 20,
+      status: "failed",
+      error: "Unit tests failed with exit code 1",
+      resultText:
+        'Attempt failed.\n```report\n{"status":"failed","summary":"Tests failing","evidence":["exit 1"],"artifacts":[],"openQuestions":[],"nextSuggestions":[]}\n```',
+    });
+
+    const instance = await bootServer({
+      config: {
+        server: { host: "127.0.0.1", port: 59986, token: "takeover-token" },
+        harnesses: {},
+        seats: [
+          {
+            seatId: "agent://codex/lead",
+            harness: "codex",
+            cwd: process.cwd(),
+            role: "lead",
+          },
+          {
+            seatId: "agent://hermes/worker-1",
+            harness: "hermes",
+            cwd: process.cwd(),
+            role: "worker",
+          },
+        ],
+        dispatcher: {},
+      },
+      adaptersOverride: new Map([
+        ["codex", leadAdapter],
+        ["hermes", failingWorkerAdapter],
+      ]),
+      logger: false,
+    });
+
+    await instance.server.listen({ host: "127.0.0.1", port: 59986 });
+
+    const mcpUrl = "http://127.0.0.1:59986/mcp?seat=agent://codex/lead&t=takeover-token";
+    const sessionId = await initMcpSession(mcpUrl);
+
+    const firstRes = await callMcp(
+      mcpUrl,
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "mesh.delegate",
+          arguments: {
+            to: "agent://hermes/worker-1",
+            goal: "Fix failing unit test",
+            waitMs: 5000,
+          },
+        },
+      },
+      sessionId
+    );
+    const firstResult = JSON.parse(firstRes.body.result.content[0].text);
+    expect(firstResult.status).toBe("failed");
+    expect(firstResult.suggestLeaderTakeover).toBe(false);
+    expect(firstResult.delegationStats.failures).toBe(1);
+    expect(firstResult.takeoverHint).toBeTruthy();
+
+    const secondRes = await callMcp(
+      mcpUrl,
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "mesh.delegate",
+          arguments: {
+            to: "agent://hermes/worker-1",
+            goal: "Retry fixing unit test",
+            waitMs: 5000,
+          },
+        },
+      },
+      sessionId
+    );
+    const secondResult = JSON.parse(secondRes.body.result.content[0].text);
+    expect(secondResult.status).toBe("failed");
+    expect(secondResult.suggestLeaderTakeover).toBe(true);
+    expect(secondResult.delegationStats.failures).toBe(2);
+    expect(secondResult.takeoverHint).toContain("亲自接管");
 
     await instance.shutdown();
   });

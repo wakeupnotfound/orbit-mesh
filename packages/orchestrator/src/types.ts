@@ -17,6 +17,7 @@ export interface SeatEntry {
   adapterId: string; // registered adapter instance name
   handle: SeatHandle;
   status: SeatStatus;
+  disabled?: boolean;
   lastSeenAt: string;
   capabilities?: HarnessCapabilities;
   agentName?: string;
@@ -27,6 +28,7 @@ export interface SeatEntry {
   cwd?: string;
   contextUsed?: number;
   contextSize?: number;
+  pendingReload?: boolean;
 }
 
 export type TaskState =

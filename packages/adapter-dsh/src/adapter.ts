@@ -1,13 +1,15 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
+import os from "node:os";
 import fs from "node:fs";
 import { StringDecoder } from "node:string_decoder";
-import type {
-  AgentEvent,
-  HarnessKind,
-  RunStatus,
-  SeatStatus,
-  TaskEnvelope,
+import {
+  redactSensitiveText,
+  type AgentEvent,
+  type HarnessKind,
+  type RunStatus,
+  type SeatStatus,
+  type TaskEnvelope,
 } from "@orbit/protocol";
 import {
   LineBuffer,
@@ -43,13 +45,63 @@ interface ActiveRun {
   getEventCount: () => number;
 }
 
+interface DshTokenTotals {
+  uncachedInputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
 interface DshSeatRecord {
   spec: SeatSpec;
   status: SeatStatus;
   sessionRef?: string;
+  lastReportedTotals?: DshTokenTotals;
   lastSeenAt: string;
   isDisposed: boolean;
   currentRun: ActiveRun | null;
+}
+
+function readDshSessionMetrics(
+  dshHomeDir: string | undefined,
+  sessionRef: string | undefined
+): {
+  totals?: DshTokenTotals;
+  contextUsed?: number;
+  contextSize?: number;
+} | undefined {
+  if (!sessionRef) return undefined;
+  const resolvedHome = dshHomeDir || path.join(os.homedir(), ".dsh-home");
+  const statsPath = path.join(
+    resolvedHome,
+    "storages",
+    "session_projcache",
+    "sessions",
+    `${sessionRef}.json`
+  );
+  try {
+    if (!fs.existsSync(statsPath)) return undefined;
+    const raw = fs.readFileSync(statsPath, "utf8");
+    const parsed = JSON.parse(raw);
+    const rows = parsed?.record?.rows;
+    const t = rows?.tokenUsage?.val?.totals;
+    const p = rows?.contextPressure?.val;
+    const totals: DshTokenTotals | undefined = t
+      ? {
+          uncachedInputTokens: Number(t.uncachedInputTokens ?? 0) || 0,
+          outputTokens: Number(t.outputTokens ?? 0) || 0,
+          cacheReadTokens: Number(t.cacheReadTokens ?? 0) || 0,
+          cacheWriteTokens: Number(t.cacheWriteTokens ?? 0) || 0,
+        }
+      : undefined;
+    const contextUsed =
+      typeof p?.surfaceTokens === "number" ? Math.max(0, Math.trunc(p.surfaceTokens)) : undefined;
+    const contextSize =
+      typeof p?.contextWindow === "number" ? Math.max(0, Math.trunc(p.contextWindow)) : undefined;
+    return { totals, contextUsed, contextSize };
+  } catch {
+    return undefined;
+  }
 }
 
 export class DshAdapter implements AgentAdapter {
@@ -156,7 +208,7 @@ export class DshAdapter implements AgentAdapter {
     seat.lastSeenAt = new Date().toISOString();
 
     const runId = `${task.taskId}_${Date.now()}`;
-    let promptText = renderPrompt(task, seat.spec);
+    let promptText = renderPrompt(task, seat.spec, { includeA2ui: true });
 
     if (task.attachments && task.attachments.length > 0) {
       const targetCwd = task.constraints?.cwd ?? seat.spec.cwd;
@@ -206,18 +258,40 @@ export class DshAdapter implements AgentAdapter {
       args.push("-");
     }
 
+    let pendingError: string | undefined;
+    const runStartedAt = Date.now();
+    const baseEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const foreignKey of [
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_BASE_URL",
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL",
+      "GEMINI_API_KEY",
+      "ORBIT_TOKEN",
+      "ORBIT_DAEMON_TOKEN",
+    ]) {
+      delete baseEnv[foreignKey];
+    }
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...baseEnv,
+      ...(this.profile.dshHome ? { DSH_HOME: this.profile.dshHome } : {}),
+      ...this.profile.env,
+      ...seat.spec.env,
+    };
     let child: ChildProcess;
     try {
       child = spawn(bin, args, {
         cwd: task.constraints?.cwd ?? seat.spec.cwd,
-        env: {
-          ...process.env,
-          ...(this.profile.dshHome ? { DSH_HOME: this.profile.dshHome } : {}),
-          ...this.profile.env,
-          ...seat.spec.env,
-        },
+        env: spawnEnv,
         stdio: ["pipe", "pipe", "pipe"],
         detached: process.platform !== "win32",
+      });
+      // Fast-failing CLIs or fixture scripts can exit before draining stdin, emitting async EPIPE.
+      child.stdin?.on("error", (err: NodeJS.ErrnoException) => {
+        if (err?.code !== "EPIPE") {
+          pendingError ??= `stdin write error: ${err?.message ?? String(err)}`;
+        }
       });
       child.stdin?.end(promptText, "utf8");
     } catch (err: unknown) {
@@ -262,7 +336,6 @@ export class DshAdapter implements AgentAdapter {
     const stderrDecoder = new StringDecoder("utf8");
     let stderrText = "";
     let startedEmitted = false;
-    let pendingError: string | undefined;
 
     child.stdout?.on("data", (chunk: Buffer) => {
       let lines: string[];
@@ -360,11 +433,52 @@ export class DshAdapter implements AgentAdapter {
       // E1-3: Never trust exit code 0 alone; check pendingError
       if (pendingError) {
         outcomeStatus = "failed";
-        errorMsg = pendingError;
+        errorMsg = redactSensitiveText(pendingError);
       } else if (code !== 0) {
         outcomeStatus = "failed";
         const tailStderr = stderrText.trim().split("\n").slice(-5).join("\n");
-        errorMsg = tailStderr || `DSH process exited with code ${code}`;
+        errorMsg = redactSensitiveText(tailStderr || `DSH process exited with code ${code}`);
+      }
+
+      const durationMs = Math.max(1, Date.now() - runStartedAt);
+      const dshMetrics = readDshSessionMetrics(spawnEnv.DSH_HOME, seat.sessionRef);
+      let runUsage: Record<string, number> | undefined;
+      if (dshMetrics) {
+        const prev = seat.lastReportedTotals ?? {
+          uncachedInputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        };
+        const t = dshMetrics.totals;
+        const inputTokens = t ? Math.max(0, t.uncachedInputTokens - prev.uncachedInputTokens) : 0;
+        const outputTokens = t ? Math.max(0, t.outputTokens - prev.outputTokens) : 0;
+        const cacheReadTokens = t ? Math.max(0, t.cacheReadTokens - prev.cacheReadTokens) : 0;
+        const cacheCreationTokens = t ? Math.max(0, t.cacheWriteTokens - prev.cacheWriteTokens) : 0;
+        if (t) {
+          seat.lastReportedTotals = t;
+        }
+        const totalTokens = inputTokens + outputTokens + cacheReadTokens + cacheCreationTokens;
+        if (totalTokens > 0 || dshMetrics.contextUsed !== undefined) {
+          runUsage = {
+            ...(totalTokens > 0
+              ? {
+                  inputTokens,
+                  outputTokens,
+                  cacheReadTokens,
+                  cacheCreationTokens,
+                  totalTokens,
+                  durationMs,
+                }
+              : {}),
+            ...(dshMetrics.contextUsed !== undefined
+              ? { contextUsed: dshMetrics.contextUsed }
+              : {}),
+            ...(dshMetrics.contextSize !== undefined
+              ? { contextSize: dshMetrics.contextSize }
+              : {}),
+          };
+        }
       }
 
       emit({
@@ -372,6 +486,7 @@ export class DshAdapter implements AgentAdapter {
         runId,
         status: outcomeStatus,
         ...(errorMsg ? { error: errorMsg } : {}),
+        ...(runUsage ? { usage: runUsage } : {}),
       });
 
       seat.status = outcomeStatus === "failed" ? "error" : "idle";
@@ -480,6 +595,7 @@ export class DshAdapter implements AgentAdapter {
 
     // Reset cross-task session reference for one-shot DSH
     seat.sessionRef = undefined;
+    seat.lastReportedTotals = undefined;
     seat.status = "idle";
     seat.lastSeenAt = new Date().toISOString();
 

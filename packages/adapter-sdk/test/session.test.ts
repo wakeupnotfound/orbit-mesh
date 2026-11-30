@@ -60,11 +60,11 @@ describe("AcpClient and AcpSession", () => {
     await client.close();
   });
 
-  it("A3-3: encodes string input to ContentBlock[] preserving utf8, emoji, and newlines", async () => {
+  it("A3-3: encodes string input to ContentBlock[] preserving utf8, symbols, and newlines", async () => {
     const client = await createTestClient();
     const session = await client.newSession({ cwd: process.cwd() });
 
-    const promptText = "测试中文，多行输入 🚀\n第二行 content: 123\n第三行 🌟";
+    const promptText = "测试中文，多行输入 «Ω»\n第二行 content: 123\n第三行 [Δ]";
     const res = await session.prompt(promptText);
 
     expect(res.stopReason).toBe("end_turn");

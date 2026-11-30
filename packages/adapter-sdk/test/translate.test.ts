@@ -58,7 +58,7 @@ describe("AcpEventTranslator", () => {
     expect(events1.length).toBe(2);
   });
 
-  it("A4-3: text mapping (assistant vs thought, drops empty strings, preserves unicode/emoji)", () => {
+  it("A4-3: text mapping (assistant vs thought, drops empty strings, preserves unicode)", () => {
     const events: AgentEvent[] = [];
     const t = new AcpEventTranslator(sampleBinding, (e) => events.push(e));
     t.start();
@@ -69,16 +69,16 @@ describe("AcpEventTranslator", () => {
     // Empty text is dropped
     t.onUpdate({ sessionUpdate: "agent_message_chunk", text: "" });
 
-    // Assistant message with unicode and emoji
+    // Assistant message with unicode
     t.onUpdate({
       sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "你好世界 🚀\n第二行" },
+      content: { type: "text", text: "你好世界 «Ω»\n第二行" },
     });
 
     // Thought message
     t.onUpdate({
       sessionUpdate: "agent_thought_chunk",
-      content: { type: "text", text: "思考中... 🧠" },
+      content: { type: "text", text: "思考中... [Δ]" },
     });
 
     t.onPromptResult({ stopReason: "end_turn", updateCount: 2, durationMs: 50 });
@@ -86,12 +86,12 @@ describe("AcpEventTranslator", () => {
     expect(events[1]).toMatchObject({
       type: "text.delta",
       channel: "assistant",
-      text: "你好世界 🚀\n第二行",
+      text: "你好世界 «Ω»\n第二行",
     });
     expect(events[2]).toMatchObject({
       type: "text.delta",
       channel: "thought",
-      text: "思考中... 🧠",
+      text: "思考中... [Δ]",
     });
     expect(events.length).toBe(4); // run.started, text.delta(assistant), text.delta(thought), run.finished
     expect(events.every((e) => AgentEventSchema.safeParse(e).success)).toBe(true);
@@ -161,7 +161,12 @@ describe("AcpEventTranslator", () => {
       const finished = events.find((e) => e.type === "run.finished") as any;
       expect(finished.status).toBe(expectedStatus);
       expect(finished.truncated).toBe(expectedTruncated);
-      expect(finished.usage).toEqual({ inputTokens: 10, outputTokens: 20, costUsd: 0.05 });
+      expect(finished.usage).toEqual({
+        inputTokens: 10,
+        outputTokens: 20,
+        costUsd: 0.05,
+        durationMs: 100,
+      });
       expect(AgentEventSchema.safeParse(finished).success).toBe(true);
     };
 
@@ -219,6 +224,31 @@ describe("AcpEventTranslator", () => {
       contextUsed: 1200,
       contextSize: 200000,
       costUsd: 0.0035,
+    });
+    expect(AgentEventSchema.safeParse(finished).success).toBe(true);
+  });
+
+  it("extracts token and cache usage metrics and duration fallback", () => {
+    const events: AgentEvent[] = [];
+    const t = new AcpEventTranslator(sampleBinding, (e) => events.push(e));
+    t.start();
+
+    t.onUpdate({
+      sessionUpdate: "usage_update",
+      input_tokens: 150,
+      output_tokens: 300,
+      cache_read_input_tokens: 850,
+      cache_creation_input_tokens: 100,
+    });
+    t.onPromptResult({ stopReason: "end_turn", updateCount: 1, durationMs: 2000 });
+
+    const finished = events.find((e) => e.type === "run.finished") as any;
+    expect(finished.usage).toEqual({
+      inputTokens: 150,
+      outputTokens: 300,
+      cacheReadTokens: 850,
+      cacheCreationTokens: 100,
+      durationMs: 2000,
     });
     expect(AgentEventSchema.safeParse(finished).success).toBe(true);
   });
