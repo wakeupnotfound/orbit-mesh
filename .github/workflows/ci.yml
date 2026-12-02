@@ -26,11 +26,11 @@ jobs:
       - name: Typecheck all workspaces
         run: npm run typecheck
 
+      - name: Build web and server
+        run: npm run build -w @orbit/web && npm run build -w @orbit/server
+
       - name: Run test suites
         run: npm test
-
-      - name: Build packages and web
-        run: npm run build
 
   desktop-check:
     name: Desktop Tauri Shell Check
@@ -46,11 +46,17 @@ jobs:
           node-version: 20
           cache: npm
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Build web dist and desktop sidecar
+        run: npm run build -w @orbit/web && npm run build -w @orbit/desktop
 
       - name: Check desktop Rust crate
         run: |

@@ -160,19 +160,19 @@ describe("AcpConnection", () => {
     await conn.close();
   });
 
-  it("test #13: sends 200KB single frame without truncation and triggers drain backpressure branch", async () => {
+  it("test #13: sends 2MB single frame without truncation and triggers drain backpressure branch", async () => {
     const conn = await createTestConnection("echo");
 
-    // 200 KB string
-    const largePayload = "a".repeat(200 * 1024);
+    // 2 MB string (reliably exceeds both Linux ~208KB and macOS pipe/socket buffers)
+    const largePayload = "a".repeat(2 * 1024 * 1024);
 
     const result = await conn.request<{ payloadLength: number; payloadByteLength: number }>(
       "echo_large",
       { payload: largePayload }
     );
 
-    expect(result.payloadLength).toBe(200 * 1024);
-    expect(result.payloadByteLength).toBe(200 * 1024);
+    expect(result.payloadLength).toBe(2 * 1024 * 1024);
+    expect(result.payloadByteLength).toBe(2 * 1024 * 1024);
     expect(conn.hadDrain).toBe(true);
     expect(conn.drainCount).toBeGreaterThanOrEqual(1);
 
