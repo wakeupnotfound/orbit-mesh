@@ -10,7 +10,7 @@ const localCargo = path.join(repoRoot, ".cargo");
 
 const env = { ...process.env };
 if (fs.existsSync(localCargoBin)) {
-  env.PATH = `${localCargoBin}:${env.PATH || ""}`;
+  env.PATH = `${localCargoBin}${path.delimiter}${env.PATH || ""}`;
 }
 if (fs.existsSync(localRustup) && !env.RUSTUP_HOME) {
   env.RUSTUP_HOME = localRustup;
@@ -20,13 +20,26 @@ if (fs.existsSync(localCargo) && !env.CARGO_HOME) {
 }
 
 const args = process.argv.slice(2);
-const tauriBin = path.resolve(repoRoot, "node_modules", ".bin", "tauri");
+const tauriJs = path.resolve(repoRoot, "node_modules", "@tauri-apps", "cli", "tauri.js");
+const tauriBin = path.resolve(
+  repoRoot,
+  "node_modules",
+  ".bin",
+  process.platform === "win32" ? "tauri.cmd" : "tauri"
+);
 
-const child = spawn(tauriBin, args, {
-  stdio: "inherit",
-  env,
-  cwd: path.resolve(import.meta.dirname, ".."),
-});
+const child = fs.existsSync(tauriJs)
+  ? spawn(process.execPath, [tauriJs, ...args], {
+      stdio: "inherit",
+      env,
+      cwd: path.resolve(import.meta.dirname, ".."),
+    })
+  : spawn(tauriBin, args, {
+      stdio: "inherit",
+      env,
+      shell: process.platform === "win32",
+      cwd: path.resolve(import.meta.dirname, ".."),
+    });
 
 child.on("exit", (code, signal) => {
   if (signal) process.kill(process.pid, signal);

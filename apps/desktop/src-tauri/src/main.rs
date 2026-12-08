@@ -24,6 +24,7 @@ struct ReadyMessage {
 struct SidecarProcessHolder(Arc<Mutex<Option<(u32, CommandChild)>>>);
 
 /// F6.1 & P2: Resolve login/interactive shell PATH (includes .zshrc tools like nvm/bun/homebrew when launched from Finder) without banner pollution.
+#[cfg(unix)]
 fn resolve_login_shell_path() -> String {
     const SENTINEL: &str = "__ORBIT_PATH__";
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
@@ -53,14 +54,19 @@ fn resolve_login_shell_path() -> String {
     std::env::var("PATH").unwrap_or_default()
 }
 
+#[cfg(not(unix))]
+fn resolve_login_shell_path() -> String {
+    std::env::var("PATH").unwrap_or_default()
+}
+
 fn kill_sidecar(holder: &SidecarProcessHolder) {
     if let Ok(mut lock) = holder.0.lock() {
-        if let Some((pid, child)) = lock.take() {
+        if let Some((_pid, child)) = lock.take() {
             #[cfg(unix)]
             {
                 // Send SIGTERM directly to sidecar process PID (tauri-plugin-shell does not use setsid)
                 unsafe {
-                    libc::kill(pid as i32, libc::SIGTERM);
+                    libc::kill(_pid as i32, libc::SIGTERM);
                 }
             }
             let _ = child.kill();
@@ -88,8 +94,12 @@ fn main() {
 
                 // 1. Resolve environment & PATH
                 let full_path = resolve_login_shell_path();
-                let app_data_dir = app.path().app_data_dir()
-                    .unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".orbit"));
+                let app_data_dir = app.path().app_data_dir().unwrap_or_else(|_| {
+                    let home = std::env::var("HOME")
+                        .or_else(|_| std::env::var("USERPROFILE"))
+                        .unwrap_or_default();
+                    std::path::PathBuf::from(home).join(".orbit")
+                });
 
                 std::fs::create_dir_all(&app_data_dir).ok();
 

@@ -404,6 +404,10 @@ export class PtyProcess {
       });
     }
 
+    this.child.stdin?.on("error", () => {
+      // Ignore asynchronous EPIPE when child exits concurrently with write/signal/resize
+    });
+
     this.child.stdout?.on("data", (buf: Buffer) => {
       this.appendScrollback(buf);
       const text = this.stdoutDecoder.write(buf);
@@ -475,7 +479,7 @@ export class PtyProcess {
   }
 
   write(data: string | Buffer): void {
-    if (!this._alive || !this.child.stdin || this.child.stdin.destroyed) return;
+    if (!this._alive || !this.child.stdin || this.child.stdin.destroyed || !this.child.stdin.writable) return;
     const buf = typeof data === "string" ? Buffer.from(data, "utf8") : data;
     if (this.mode === "pty") {
       const cmd = JSON.stringify({ t: "i", b: buf.toString("base64") }) + "\n";
@@ -505,7 +509,7 @@ export class PtyProcess {
     const nextRows = Math.max(5, Math.min(200, Math.floor(rows)));
     this._cols = nextCols;
     this._rows = nextRows;
-    if (!this._alive || this.mode !== "pty" || !this.child.stdin || this.child.stdin.destroyed) {
+    if (!this._alive || this.mode !== "pty" || !this.child.stdin || this.child.stdin.destroyed || !this.child.stdin.writable) {
       return;
     }
     const cmd = JSON.stringify({ t: "r", c: nextCols, r: nextRows }) + "\n";
@@ -516,7 +520,7 @@ export class PtyProcess {
 
   signal(sig: "SIGINT" | "SIGTERM" | "SIGKILL"): void {
     if (!this._alive) return;
-    if (this.mode === "pty" && this.child.stdin && !this.child.stdin.destroyed) {
+    if (this.mode === "pty" && this.child.stdin && !this.child.stdin.destroyed && this.child.stdin.writable) {
       const cmd = JSON.stringify({ t: "s", sig }) + "\n";
       try {
         this.child.stdin.write(cmd);
