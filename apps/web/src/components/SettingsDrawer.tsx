@@ -17,14 +17,21 @@ import {
   Info,
   Ban,
   Power,
+  Search,
 } from "lucide-react";
 import { Icon } from "./Icon.js";
+import type { HarnessCategory, HarnessTransport } from "@orbit/protocol";
 import type { HarnessVisualInfo, SeatView } from "../transport/types.js";
 import type { ConfirmOptions, ToastItem } from "./FeedbackOverlay.js";
+import type { OrbitRuntimeMode } from "../a2ui/context.js";
+import type { StandaloneEngine } from "../standalone/engine.js";
+import { BYOK_PROVIDER_PRESETS } from "../standalone/byokClient.js";
 
 export interface HarnessView {
   id: string;
   name: string;
+  category?: HarnessCategory;
+  transport?: HarnessTransport;
   configured: boolean;
   status: "ok" | "missing" | "error";
   disabled?: boolean;
@@ -39,6 +46,8 @@ export interface HarnessView {
 export interface HarnessConfigItem {
   id: string;
   name: string;
+  category?: HarnessCategory;
+  transport?: HarnessTransport;
   model: string;
   apiKey: string;
   maskedApiKey?: string;
@@ -63,6 +72,9 @@ interface SettingsDrawerProps {
   onHarnessesUpdated?: () => void | Promise<void>;
   onNotify?: (toast: Omit<ToastItem, "id">) => void;
   onRequestConfirm?: (opts: ConfirmOptions) => Promise<boolean>;
+  runtimeMode?: OrbitRuntimeMode;
+  standaloneEngine?: StandaloneEngine | null;
+  onResetStandaloneDemo?: () => Promise<void>;
 }
 
 export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
@@ -77,6 +89,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onHarnessesUpdated,
   onNotify,
   onRequestConfirm,
+  runtimeMode,
+  standaloneEngine,
+  onResetStandaloneDemo,
 }) => {
   const [activeTab, setActiveTab] = useState<"models" | "versions" | "memory">("models");
   const [resettingSeatId, setResettingSeatId] = useState<string | null>(null);
@@ -122,6 +137,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [isSyncing, setIsSyncing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [harnessSearch, setHarnessSearch] = useState<string>("");
+  const [harnessCategory, setHarnessCategory] = useState<
+    "all" | "installed" | HarnessCategory
+  >("all");
 
   const getHeaders = () => {
     const headers: Record<string, string> = {
@@ -134,6 +153,24 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   };
 
   const fetchHarnessConfigs = async () => {
+    if (runtimeMode === "standalone" && standaloneEngine) {
+      const list = standaloneEngine.getHarnessConfigs();
+      setHarnessConfigs(list);
+      setEditForms((prev) => {
+        const next = { ...prev };
+        for (const h of list) {
+          if (!next[h.id]) {
+            next[h.id] = {
+              model: h.model || "",
+              apiKey: h.apiKey || "",
+              baseUrl: h.baseUrl || "",
+            };
+          }
+        }
+        return next;
+      });
+      return;
+    }
     try {
       const res = await fetch("/api/config/harnesses", { headers: getHeaders() });
       if (!res.ok) return;
@@ -172,6 +209,13 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     }
     if (!opts?.suppressError) {
       setErrorMsg(null);
+    }
+
+    if (runtimeMode === "standalone" && standaloneEngine) {
+      setHarnesses(standaloneEngine.getHarnessViews());
+      setIsLoading(false);
+      setIsSyncing(false);
+      return;
     }
 
     try {
@@ -260,6 +304,20 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     });
 
     try {
+      if (runtimeMode === "standalone" && standaloneEngine) {
+        const data = await standaloneEngine.testHarnessModel({
+          harness: harnessId,
+          model: form.model,
+          apiKey: form.apiKey,
+          baseUrl: form.baseUrl,
+        });
+        setTestResults((prev) => ({ ...prev, [harnessId]: data }));
+        if (Array.isArray(data.models) && data.models.length > 0) {
+          setFetchedModelsMap((prev) => ({ ...prev, [harnessId]: data.models! }));
+        }
+        return;
+      }
+
       const res = await fetch("/api/models/test", {
         method: "POST",
         headers: getHeaders(),
@@ -296,6 +354,31 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     });
 
     try {
+      if (runtimeMode === "standalone" && standaloneEngine) {
+        const data = await standaloneEngine.listHarnessModels({
+          harness: harnessId,
+          apiKey: form.apiKey,
+          baseUrl: form.baseUrl,
+        });
+        if (data.models && data.models.length > 0) {
+          setFetchedModelsMap((prev) => ({ ...prev, [harnessId]: data.models }));
+          setFetchModelStatusMap((prev) => ({
+            ...prev,
+            [harnessId]: {
+              ok: data.ok !== false,
+              count: data.models.length,
+              error: data.error,
+            },
+          }));
+        } else {
+          setFetchModelStatusMap((prev) => ({
+            ...prev,
+            [harnessId]: { ok: false, error: data.error || "未返回模型列表" },
+          }));
+        }
+        return;
+      }
+
       const res = await fetch("/api/models/list", {
         method: "POST",
         headers: getHeaders(),
@@ -336,6 +419,29 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     const form = editForms[harnessId] || { model: "", apiKey: "", baseUrl: "" };
     setSavingHarnessId(harnessId);
     try {
+      if (runtimeMode === "standalone" && standaloneEngine) {
+        await standaloneEngine.saveHarnessConfig(harnessId, {
+          model: form.model,
+          baseUrl: form.baseUrl,
+          apiKey: form.apiKey,
+        });
+        setEditForms((prev) => ({
+          ...prev,
+          [harnessId]: {
+            ...(prev[harnessId] || { model: form.model, baseUrl: form.baseUrl, apiKey: "" }),
+            apiKey: "",
+          },
+        }));
+        setSaveSuccessMap((prev) => ({ ...prev, [harnessId]: true }));
+        onNotify?.({ type: "success", message: `已将 ${harnessId} 配置保存至当前浏览器` });
+        await fetchHarnessConfigs();
+        await onHarnessesUpdated?.();
+        setTimeout(() => {
+          setSaveSuccessMap((prev) => ({ ...prev, [harnessId]: false }));
+        }, 2500);
+        return;
+      }
+
       const payload: Record<string, string> = {
         harness: harnessId,
         model: form.model,
@@ -579,9 +685,18 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   className="shrink-0 text-[var(--a2-amber)]"
                 />
                 <span>
-                  配置当前设备已安装 Harness 的模型与访问密钥。支持点击
-                  <b>「获取模型列表」</b>直接从端点拉取模型，或
-                  <b>「测试模型与延迟」</b>发起实时往返探测。
+                  {runtimeMode === "standalone" ? (
+                    <>
+                      当前为<b>免登录浏览器隔离沙箱</b>，每个访客的数据均独立保存在当前浏览器本地。
+                      可选填入阿里云百炼 / DeepSeek / OpenAI 兼容 Key 切换为<b>BYOK 实时大模型协作</b>（密钥仅存本地）。
+                    </>
+                  ) : (
+                    <>
+                      配置当前设备已安装 Harness 的模型与访问密钥。支持点击
+                      <b>「获取模型列表」</b>直接从端点拉取模型，或
+                      <b>「测试模型与延迟」</b>发起实时往返探测。
+                    </>
+                  )}
                 </span>
               </div>
 
@@ -673,6 +788,18 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                               >
                                 {h.id}
                               </span>
+                              {h.transport && (
+                                <span
+                                  className="text-[10px] font-mono px-2 py-0.5 rounded-full border uppercase"
+                                  style={{
+                                    background: "var(--a2-surface-raised)",
+                                    borderColor: "var(--a2-border)",
+                                    color: "var(--a2-text-secondary)",
+                                  }}
+                                >
+                                  {h.transport}
+                                </span>
+                              )}
                               {h.cliVersion && (
                                 <span
                                   className="text-[10px] font-mono px-2 py-0.5 rounded-full font-medium"
@@ -906,12 +1033,37 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
                           {/* Base URL Input */}
                           <div className="space-y-1">
-                            <label
-                              className="text-[10.5px] font-mono font-medium block"
-                              style={{ color: "var(--a2-text-secondary)" }}
-                            >
-                              Base URL / 本地代理地址 (可选)
-                            </label>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <label
+                                className="text-[10.5px] font-mono font-medium block"
+                                style={{ color: "var(--a2-text-secondary)" }}
+                              >
+                                Base URL / {runtimeMode === "standalone" ? "兼容端点预设" : "本地代理地址 (可选)"}
+                              </label>
+                              {runtimeMode === "standalone" && (
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  {BYOK_PROVIDER_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      onClick={() => {
+                                        handleInputChange(h.id, "baseUrl", preset.baseUrl);
+                                        handleInputChange(h.id, "model", preset.defaultModel);
+                                      }}
+                                      className="text-[10px] font-mono px-2 py-0.5 rounded-full border cursor-pointer"
+                                      style={{
+                                        background: "var(--a2-surface)",
+                                        borderColor: "var(--a2-border-strong)",
+                                        color: "var(--a2-accent)",
+                                      }}
+                                      title={preset.hint}
+                                    >
+                                      {preset.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                             <input
                               type="text"
                               value={form.baseUrl}
@@ -1073,7 +1225,120 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   正在检查 Harness 版本…
                 </div>
               ) : (
-                harnesses.map((h) => {
+                (() => {
+                  const installedCount = harnesses.filter((x) => x.status === "ok").length;
+                  const q = harnessSearch.trim().toLowerCase();
+                  const filtered = harnesses
+                    .filter((h) => {
+                      if (harnessCategory === "installed" && h.status !== "ok") return false;
+                      if (
+                        harnessCategory !== "all" &&
+                        harnessCategory !== "installed" &&
+                        h.category !== harnessCategory
+                      ) {
+                        return false;
+                      }
+                      if (!q) return true;
+                      return (
+                        h.name.toLowerCase().includes(q) ||
+                        h.id.toLowerCase().includes(q) ||
+                        (h.installCommand || "").toLowerCase().includes(q)
+                      );
+                    })
+                    .sort((a, b) => {
+                      const aOk = a.status === "ok" ? 0 : 1;
+                      const bOk = b.status === "ok" ? 0 : 1;
+                      return aOk - bOk;
+                    });
+
+                  return (
+                    <>
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <div
+                            className="flex-1 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5"
+                            style={{
+                              background: "var(--a2-surface)",
+                              borderColor: "var(--a2-border-strong)",
+                            }}
+                          >
+                            <Icon
+                              icon={Search}
+                              size={12}
+                              className="text-[var(--a2-text-muted)]"
+                            />
+                            <input
+                              type="text"
+                              value={harnessSearch}
+                              onChange={(e) => setHarnessSearch(e.target.value)}
+                              placeholder="搜索 Harness 名称 / ID / 安装命令…"
+                              className="flex-1 bg-transparent text-xs font-mono outline-none"
+                              style={{ color: "var(--a2-text)" }}
+                            />
+                          </div>
+                          <span
+                            className="text-[11px] font-mono px-2 py-1 rounded-lg border shrink-0"
+                            style={{
+                              background: "var(--a2-surface)",
+                              borderColor: "var(--a2-border)",
+                              color: "var(--a2-text-secondary)",
+                            }}
+                          >
+                            已装 {installedCount}/{harnesses.length}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(
+                            [
+                              ["all", "全部"],
+                              ["installed", "已安装"],
+                              ["flagship", "主力旗舰"],
+                              ["domestic", "国产模型"],
+                              ["open-source", "开源热门"],
+                              ["ide", "IDE / 商业"],
+                              ["custom", "自定义 PTY"],
+                            ] as const
+                          ).map(([catId, label]) => (
+                            <button
+                              key={catId}
+                              type="button"
+                              onClick={() => setHarnessCategory(catId)}
+                              className="px-2.5 py-0.5 rounded-full border text-[11px] font-mono cursor-pointer transition-colors"
+                              style={{
+                                background:
+                                  harnessCategory === catId
+                                    ? "var(--a2-accent-soft)"
+                                    : "var(--a2-surface)",
+                                borderColor:
+                                  harnessCategory === catId
+                                    ? "var(--a2-accent)"
+                                    : "var(--a2-border)",
+                                color:
+                                  harnessCategory === catId
+                                    ? "var(--a2-accent)"
+                                    : "var(--a2-text-secondary)",
+                              }}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {filtered.length === 0 ? (
+                        <div
+                          className="p-6 text-center text-xs font-mono rounded-xl border"
+                          style={{
+                            background: "var(--a2-surface-subtle)",
+                            borderColor: "var(--a2-border)",
+                            color: "var(--a2-text-muted)",
+                          }}
+                        >
+                          当前筛选条件下暂无匹配的 Harness
+                        </div>
+                      ) : (
+                        filtered.map((h) => {
                   const isOk = h.status === "ok";
                   const isMissing = h.status === "missing";
                   const isDisabled = Boolean(h.disabled);
@@ -1093,7 +1358,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       }}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span
                             className="text-[13px] font-semibold"
                             style={{ color: "var(--a2-text)" }}
@@ -1110,6 +1375,18 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           >
                             {h.id}
                           </span>
+                          {h.transport && (
+                            <span
+                              className="text-[10px] font-mono px-2 py-0.5 rounded-full border uppercase"
+                              style={{
+                                background: "var(--a2-surface-raised)",
+                                borderColor: "var(--a2-border)",
+                                color: "var(--a2-text-secondary)",
+                              }}
+                            >
+                              {h.transport}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap justify-end">
@@ -1231,7 +1508,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       )}
                     </div>
                   );
-                })
+                        })
+                      )}
+                    </>
+                  );
+                })()
               )}
             </div>
           )}
@@ -1321,6 +1602,55 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   ))
                 )}
               </div>
+              {runtimeMode === "standalone" && onResetStandaloneDemo && (
+                <div
+                  className="mt-4 p-3 rounded-xl border flex items-center justify-between gap-3"
+                  style={{
+                    background: "var(--a2-surface-subtle)",
+                    borderColor: "var(--a2-border-strong)",
+                  }}
+                >
+                  <div className="space-y-0.5">
+                    <div
+                      className="text-xs font-mono font-medium"
+                      style={{ color: "var(--a2-text)" }}
+                    >
+                      重置浏览器沙箱演示数据
+                    </div>
+                    <div
+                      className="text-[10.5px] font-mono"
+                      style={{ color: "var(--a2-text-muted)" }}
+                    >
+                      清空当前浏览器 localStorage 中的演示会话并恢复初始 3 席位状态（保留 BYOK Key）。
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="reset-standalone-demo-btn"
+                    onClick={async () => {
+                      if (onRequestConfirm) {
+                        const ok = await onRequestConfirm({
+                          title: "重置 StudyHack 演示数据",
+                          description: "将清空本浏览器内保存的演示群聊与任务记录，恢复初始欢迎会话。",
+                          confirmText: "确认重置",
+                          tone: "danger",
+                        });
+                        if (!ok) return;
+                      }
+                      await onResetStandaloneDemo();
+                      onClose();
+                    }}
+                    className="px-3 py-1.5 rounded-full border text-[11px] font-mono cursor-pointer shrink-0"
+                    style={{
+                      background: "var(--a2-danger-soft)",
+                      borderColor: "var(--a2-danger)",
+                      color: "var(--a2-danger)",
+                    }}
+                  >
+                    重置演示数据
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

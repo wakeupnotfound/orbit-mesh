@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import type { HarnessVisualInfo, SeatView } from "../transport/types.js";
 import type { SessionMeta } from "@orbit/protocol";
-import { HARNESS_ALIASES, maskHomePath } from "@orbit/protocol";
+import { HARNESS_ALIASES, HARNESS_CATALOG, maskHomePath } from "@orbit/protocol";
 import {
   X,
   Folder,
@@ -18,6 +18,7 @@ import {
   Power,
   AtSign,
   Square,
+  GripVertical,
 } from "lucide-react";
 import { Icon, HarnessBadge } from "./Icon.js";
 import type { ConfirmOptions, ToastItem } from "./FeedbackOverlay.js";
@@ -48,43 +49,18 @@ export interface HarnessRailProps {
   onOpenSettings?: (harnessId?: string) => void;
   onNotify?: (toast: Omit<ToastItem, "id">) => void;
   onRequestConfirm?: (opts: ConfirmOptions) => Promise<boolean>;
+  headerDragProps?: React.HTMLAttributes<HTMLElement>;
 }
 
 export const HARNESS_CONFIG: Record<
   string,
   { label: string; color: string; badgeBg: string }
-> = {
-  "claude-code": {
-    label: "Claude Code",
-    color: "#f59e0b",
-    badgeBg: "rgba(245, 158, 11, 0.12)",
-  },
-  codex: {
-    label: "Codex",
-    color: "#34d399",
-    badgeBg: "rgba(52, 211, 153, 0.12)",
-  },
-  hermes: {
-    label: "Hermes",
-    color: "var(--a2-amber)",
-    badgeBg: "var(--a2-amber-soft)",
-  },
-  dsh: {
-    label: "DSH",
-    color: "var(--a2-accent)",
-    badgeBg: "var(--a2-accent-soft)",
-  },
-  openclaw: {
-    label: "OpenClaw",
-    color: "#fb923c",
-    badgeBg: "rgba(251, 146, 60, 0.14)",
-  },
-  opencode: {
-    label: "OpenCode",
-    color: "#c084fc",
-    badgeBg: "rgba(192, 132, 252, 0.14)",
-  },
-};
+> = Object.fromEntries(
+  HARNESS_CATALOG.map((entry) => [
+    entry.id,
+    { label: entry.name, color: entry.color, badgeBg: entry.badgeBg },
+  ])
+);
 
 export const SessionRailSection: React.FC<
   Pick<
@@ -96,6 +72,7 @@ export const SessionRailSection: React.FC<
     | "onRenameSession"
     | "onArchiveSession"
     | "onRequestConfirm"
+    | "headerDragProps"
   >
 > = ({
   sessions = [],
@@ -105,6 +82,7 @@ export const SessionRailSection: React.FC<
   onRenameSession,
   onArchiveSession,
   onRequestConfirm,
+  headerDragProps,
 }) => {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -133,10 +111,21 @@ export const SessionRailSection: React.FC<
           background: "var(--a2-bg-alt)",
         }}
       >
-        <div className="flex items-center gap-2">
-          <Icon icon={MessageSquare} size={12} className="text-[var(--a2-accent)]" />
+        <div className="flex items-center gap-1.5 min-w-0">
+          {headerDragProps && (
+            <span
+              {...headerDragProps}
+              data-testid="drag-handle-sessions"
+              className="hidden md:inline-flex items-center justify-center p-0.5 -ml-1 rounded cursor-grab active:cursor-grabbing opacity-60 hover:opacity-100 hover:bg-[var(--a2-hover-bg)]"
+              style={{ color: "var(--a2-text-muted)" }}
+              title="拖动可调整「群聊会话」窗口位置（侧边框可拖动调宽）"
+            >
+              <Icon icon={GripVertical} size={12} />
+            </span>
+          )}
+          <Icon icon={MessageSquare} size={12} className="text-[var(--a2-accent)] shrink-0" />
           <h2
-            className="text-[11px] font-semibold uppercase tracking-[0.08em] font-mono"
+            className="text-[11px] font-semibold uppercase tracking-[0.08em] font-mono truncate"
             style={{ color: "var(--a2-text)" }}
           >
             01 群聊会话
@@ -175,10 +164,12 @@ export const SessionRailSection: React.FC<
                 key={sess.id}
                 onClick={() => !isEditing && onSelectSession?.(sess.id)}
                 onDoubleClick={() => handleStartRename(sess)}
-                className="p-2.5 rounded-xl border cursor-pointer transition-all relative group"
+                className="p-3 rounded-xl border cursor-pointer transition-all relative group"
                 style={{
                   background: isActive ? "var(--a2-surface-raised)" : "var(--a2-surface)",
-                  borderColor: isActive ? "var(--a2-accent)" : "var(--a2-border)",
+                  borderColor: isActive
+                    ? "rgba(138, 180, 248, 0.38)"
+                    : "var(--a2-border)",
                   color: "var(--a2-text)",
                   boxShadow: isActive ? "var(--a2-shadow-sm)" : undefined,
                 }}
@@ -286,6 +277,7 @@ export const SeatFleetSection: React.FC<
     | "onOpenSettings"
     | "onNotify"
     | "onRequestConfirm"
+    | "headerDragProps"
   >
 > = ({
   seats,
@@ -301,6 +293,7 @@ export const SeatFleetSection: React.FC<
   onOpenSettings,
   onNotify,
   onRequestConfirm,
+  headerDragProps,
 }) => {
   const seatList = [...Object.values(seats)].sort((a, b) => {
     if (a.role === "lead" && b.role !== "lead") return -1;
@@ -414,7 +407,18 @@ export const SeatFleetSection: React.FC<
           background: "var(--a2-bg-alt)",
         }}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {headerDragProps && (
+            <span
+              {...headerDragProps}
+              data-testid="drag-handle-members"
+              className="hidden md:inline-flex items-center justify-center p-0.5 -ml-1 rounded cursor-grab active:cursor-grabbing opacity-60 hover:opacity-100 hover:bg-[var(--a2-hover-bg)]"
+              style={{ color: "var(--a2-text-muted)" }}
+              title="拖动可调整「群成员」窗口位置（侧边框可拖动调宽）"
+            >
+              <Icon icon={GripVertical} size={12} />
+            </span>
+          )}
           <Icon icon={Users} size={12} className="text-[var(--a2-accent)] shrink-0" />
           <h2
             className="text-[11px] font-semibold uppercase tracking-[0.08em] font-mono truncate"
@@ -605,14 +609,15 @@ export const SeatFleetSection: React.FC<
 
       {/* Tip */}
       <div
-        className="px-3 py-1.5 border-b text-[10px] font-mono shrink-0"
+        className="px-3 py-1.5 border-b text-[10px] font-mono shrink-0 truncate"
         style={{
           borderColor: "var(--a2-border)",
           background: "var(--a2-surface-subtle)",
           color: "var(--a2-text-muted)",
         }}
+        title="点击成员或 @ 按钮点名干活 · 未 @ 默认由 Leader 调度"
       >
-        点击成员或 @ 按钮点名干活 · 未 @ 默认由 Leader 调度
+        点击成员或 @ 点名 · 默认由 Leader 统筹
       </div>
 
       {/* Member List */}
@@ -705,7 +710,7 @@ export const SeatFleetSection: React.FC<
                 id={`seat-${encodeURIComponent(seat.seatId)}`}
                 data-name={seat.seatId}
                 data-label={primaryTitle}
-                className={`relative rounded-xl p-2.5 border transition-all group ${
+                className={`relative rounded-xl p-3 border transition-all group ${
                   isDisabled ? "opacity-70" : ""
                 }`}
                 style={{
@@ -719,7 +724,7 @@ export const SeatFleetSection: React.FC<
                     : isBusy
                     ? "var(--a2-amber)"
                     : isLead
-                    ? "var(--a2-accent)"
+                    ? "rgba(138, 180, 248, 0.35)"
                     : "var(--a2-border)",
                 }}
               >

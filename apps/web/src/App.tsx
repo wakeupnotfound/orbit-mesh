@@ -15,6 +15,7 @@ import {
   type ChatMessage,
 } from "./state/reduce.js";
 import { WsTransport } from "./transport/ws.js";
+import { StandaloneEngine } from "./standalone/engine.js";
 import type {
   HarnessVisualInfo,
   SeatView,
@@ -24,6 +25,7 @@ import type {
 import { orbitCatalog } from "./a2ui/catalog.js";
 import {
   OrbitWorkspaceProvider,
+  type OrbitRuntimeMode,
   type OrbitThemeMode,
   type OrbitWorkspaceContextValue,
 } from "./a2ui/context.js";
@@ -33,6 +35,22 @@ import {
   buildOrbitConsoleInitMessages,
 } from "./a2ui/workspaceSurface.js";
 import type { ConfirmOptions, ToastItem } from "./components/FeedbackOverlay.js";
+import {
+  STANDALONE_DEMO_GIT_STATUS,
+  type DevWorkbenchTab,
+  type GitStatusResult,
+} from "./components/devWorkbenchTypes.js";
+import {
+  clampInnerSize,
+  clampPanelWidth,
+  DEFAULT_PANEL_LAYOUT,
+  loadPanelLayout,
+  reorderPanels,
+  savePanelLayout,
+  type PanelLayoutState,
+  type ResizablePanelId,
+  type WorkspacePanelId,
+} from "./components/panelLayout.js";
 
 const THEME_STORAGE_KEY = "orbit.theme";
 
@@ -49,6 +67,9 @@ export const App: React.FC = () => {
   );
   const urlToken = queryParams.get("t");
   const typingParam = queryParams.get("typing");
+  const modeParam = queryParams.get("mode");
+  const forceStandalone =
+    import.meta.env.VITE_STANDALONE === "1" || modeParam === "sandbox";
 
   const [theme, setTheme] = useState<OrbitThemeMode>(() => {
     if (typeof window === "undefined") return "dark";
@@ -70,6 +91,104 @@ export const App: React.FC = () => {
   const [, setSurfaceRevision] = useState(0);
   const [showLeftPanel, setShowLeftPanel] = useState<boolean>(true);
   const [showRightPanel, setShowRightPanel] = useState<boolean>(true);
+  const [showDevPanel, setShowDevPanel] = useState<boolean>(false);
+  const [devPanelTab, setDevPanelTab] = useState<DevWorkbenchTab>("diff");
+  const [devPanelExpanded, setDevPanelExpanded] = useState<boolean>(false);
+  const [panelLayout, setPanelLayout] = useState<PanelLayoutState>(() => loadPanelLayout());
+  const [draggingPanelId, setDraggingPanelId] = useState<WorkspacePanelId | null>(null);
+  const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
+
+  useEffect(() => {
+    savePanelLayout(panelLayout);
+  }, [panelLayout]);
+
+  const handleResizePanel = (panel: ResizablePanelId, deltaPx: number) => {
+    if (panel === "dev") setDevPanelExpanded(false);
+    setPanelLayout((prev) => {
+      const viewportW = typeof window !== "undefined" ? window.innerWidth : undefined;
+      let otherWidth = 0;
+      if (showLeftPanel && panel !== "sessions") otherWidth += prev.widths.sessions;
+      if (showDevPanel && panel !== "dev") otherWidth += prev.widths.dev;
+      if (showRightPanel && panel !== "members") otherWidth += prev.widths.members;
+      const nextWidth = clampPanelWidth(
+        panel,
+        prev.widths[panel] + deltaPx,
+        viewportW,
+        otherWidth
+      );
+      if (nextWidth === prev.widths[panel]) return prev;
+      return {
+        ...prev,
+        widths: {
+          ...prev.widths,
+          [panel]: nextWidth,
+        },
+      };
+    });
+  };
+
+  const handleResetPanelSize = (panel: ResizablePanelId) => {
+    if (panel === "dev") setDevPanelExpanded(false);
+    setPanelLayout((prev) => ({
+      ...prev,
+      widths: {
+        ...prev.widths,
+        [panel]: DEFAULT_PANEL_LAYOUT.widths[panel],
+      },
+    }));
+  };
+
+  const handleResizeInnerPanel = (
+    kind: "diffFilesHeight" | "fileTreeWidth",
+    deltaPx: number
+  ) => {
+    setPanelLayout((prev) => ({
+      ...prev,
+      [kind]: clampInnerSize(kind, prev[kind] + deltaPx),
+    }));
+  };
+
+  const handleResetInnerPanelSize = (kind: "diffFilesHeight" | "fileTreeWidth") => {
+    setPanelLayout((prev) => ({
+      ...prev,
+      [kind]: DEFAULT_PANEL_LAYOUT[kind],
+    }));
+  };
+
+  const handleReorderPanels = (
+    source: WorkspacePanelId,
+    target: WorkspacePanelId
+  ) => {
+    setPanelLayout((prev) => ({
+      ...prev,
+      order: reorderPanels(prev.order, source, target),
+    }));
+  };
+
+  const handleResetPanelLayout = () => {
+    setDevPanelExpanded(false);
+    setPanelLayout({
+      order: [...DEFAULT_PANEL_LAYOUT.order],
+      widths: { ...DEFAULT_PANEL_LAYOUT.widths },
+      diffFilesHeight: DEFAULT_PANEL_LAYOUT.diffFilesHeight,
+      fileTreeWidth: DEFAULT_PANEL_LAYOUT.fileTreeWidth,
+    });
+  };
+
+  const handleToggleDevExpanded = (nextExpanded: boolean) => {
+    setDevPanelExpanded(nextExpanded);
+    setPanelLayout((prev) => {
+      const viewportW = typeof window !== "undefined" ? window.innerWidth : 1440;
+      const expandedW = clampPanelWidth("dev", Math.round(viewportW * 0.62), viewportW);
+      return {
+        ...prev,
+        widths: {
+          ...prev.widths,
+          dev: nextExpanded ? expandedW : DEFAULT_PANEL_LAYOUT.widths.dev,
+        },
+      };
+    });
+  };
   const [isCompacting, setIsCompacting] = useState<boolean>(false);
   const [composerDraft, setComposerDraft] = useState<{
     text: string;
@@ -83,7 +202,19 @@ export const App: React.FC = () => {
 
   const [state, dispatch] = useReducer(reduceAction, initialStoreState);
   const transportRef = useRef<Transport | null>(null);
+  const standaloneEngineRef = useRef<StandaloneEngine | null>(null);
+  const [runtimeMode, setRuntimeMode] = useState<OrbitRuntimeMode>(() =>
+    forceStandalone ? "standalone" : "detecting",
+  );
+  const [hasByokConfigured, setHasByokConfigured] = useState(false);
   const [thinkingSeconds, setThinkingSeconds] = useState(0);
+
+  const ensureStandaloneEngine = (): StandaloneEngine => {
+    if (!standaloneEngineRef.current) {
+      standaloneEngineRef.current = new StandaloneEngine();
+    }
+    return standaloneEngineRef.current;
+  };
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmOptions | null>(null);
@@ -130,6 +261,70 @@ export const App: React.FC = () => {
     } catch {}
   }, [theme]);
 
+  // Forward uncaught browser errors & promise rejections to server logger when connected
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (runtimeMode !== "server") return;
+    const token = currentToken || urlToken;
+    if (!token) return;
+
+    let windowStart = Date.now();
+    let sentInWindow = 0;
+
+    const sendClientError = (source: string, message: string, meta?: Record<string, unknown>) => {
+      const now = Date.now();
+      if (now - windowStart > 10_000) {
+        windowStart = now;
+        sentInWindow = 0;
+      }
+      if (sentInWindow >= 10) return;
+      sentInWindow += 1;
+
+      void fetch("/api/logs/client", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          level: "error",
+          category: "client",
+          source,
+          sessionId: currentSessionId || undefined,
+          message: message.slice(0, 1000),
+          meta,
+        }),
+      }).catch(() => {});
+    };
+
+    const onError = (ev: ErrorEvent) => {
+      const msg = ev.message || (ev.error instanceof Error ? ev.error.message : "Unhandled error");
+      sendClientError("window.onerror", msg, {
+        filename: ev.filename,
+        lineno: ev.lineno,
+        colno: ev.colno,
+      });
+    };
+
+    const onUnhandledRejection = (ev: PromiseRejectionEvent) => {
+      const reason = ev.reason;
+      const msg =
+        reason instanceof Error
+          ? `${reason.name}: ${reason.message}`
+          : typeof reason === "string"
+            ? reason
+            : "Unhandled promise rejection";
+      sendClientError("unhandledrejection", msg);
+    };
+
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onUnhandledRejection);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    };
+  }, [runtimeMode, currentToken, urlToken, currentSessionId]);
+
   const hasBusyMembers =
     Boolean(state.isSubmitting) ||
     Object.values(state.seats).some(
@@ -154,7 +349,60 @@ export const App: React.FC = () => {
     };
   }, [hasBusyMembers, state.activeRunStartedAt]);
 
+  const fetchGitStatus = async () => {
+    if (runtimeMode === "detecting") return;
+    if (forceStandalone || runtimeMode === "standalone") {
+      setGitStatus(STANDALONE_DEMO_GIT_STATUS);
+      return;
+    }
+    const token = currentToken || urlToken;
+    if (!token) return;
+    try {
+      const qs = new URLSearchParams(
+        currentSessionId ? { session: currentSessionId } : {},
+      );
+      const res = await fetch(`/api/workspace/git/status?${qs.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as GitStatusResult;
+      if (data && typeof data.isGitRepo === "boolean") {
+        setGitStatus(data);
+      }
+    } catch {}
+  };
+
+  const prevBusyRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (prevBusyRef.current && !hasBusyMembers) {
+      void fetchGitStatus();
+    }
+    prevBusyRef.current = hasBusyMembers;
+  }, [hasBusyMembers, runtimeMode, currentToken, currentSessionId]);
+
+  useEffect(() => {
+    if (runtimeMode === "detecting") return;
+    void fetchGitStatus();
+  }, [runtimeMode, currentToken, currentSessionId, currentWorkspace, showDevPanel]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        setShowDevPanel((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const fetchSessions = async () => {
+    if (runtimeMode === "standalone") {
+      const engine = ensureStandaloneEngine();
+      setSessions(engine.listSessions(false));
+      return;
+    }
     try {
       const res = await fetch("/api/sessions");
       if (res.ok) {
@@ -174,11 +422,51 @@ export const App: React.FC = () => {
       ? window.location.origin
       : "http://127.0.0.1:53292";
 
-  const fetchBootstrap = async (opts?: { initSession?: boolean; syncSeats?: boolean }) => {
+  const activateStandalone = (opts?: { initSession?: boolean; syncSeats?: boolean }) => {
+    const engine = ensureStandaloneEngine();
+    setRuntimeMode("standalone");
+    setAvailableHarnesses(engine.getAvailableHarnesses());
+    setHarnessesInfo(engine.getHarnessVisuals());
+    setHasByokConfigured(engine.hasByokConfigured());
+    setSessions(engine.listSessions(false));
+    const active = engine.getActiveSession();
+    if (opts?.initSession || !currentSessionId) {
+      setCurrentSessionId(active.id);
+      setCurrentWorkspace(active.workspace);
+    }
+    if (opts?.syncSeats) {
+      let nextSeq = state.lastSeq;
+      for (const seat of engine.getSeats()) {
+        nextSeq += 1;
+        dispatch({
+          kind: "frame",
+          frame: { v: 1, seq: nextSeq, type: "seat", payload: seat },
+        });
+      }
+    }
+  };
+
+  const fetchBootstrap = async (opts?: { initSession?: boolean; syncSeats?: boolean }): Promise<boolean> => {
+    if (forceStandalone || runtimeMode === "standalone") {
+      activateStandalone(opts);
+      return true;
+    }
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 2500);
     try {
-      const res = await fetch("/api/bootstrap", { headers: { Origin: getOriginHeader() } });
-      if (!res.ok) return;
+      const res = await fetch("/api/bootstrap", {
+        headers: { Origin: getOriginHeader() },
+        signal: ctrl.signal,
+      });
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok || !contentType.includes("application/json")) {
+        return false;
+      }
       const data = await res.json();
+      if (!data || typeof data.token !== "string") {
+        return false;
+      }
+      setRuntimeMode("server");
       if (data.token) {
         setCurrentToken(data.token);
       }
@@ -202,7 +490,12 @@ export const App: React.FC = () => {
           });
         }
       }
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
   };
 
   const getAuthHeaders = (extra?: Record<string, string>) => {
@@ -215,6 +508,12 @@ export const App: React.FC = () => {
   };
 
   const fetchHarnessesInfo = async () => {
+    if (forceStandalone || runtimeMode === "standalone") {
+      const engine = ensureStandaloneEngine();
+      setHarnessesInfo(engine.getHarnessVisuals());
+      setHasByokConfigured(engine.hasByokConfigured());
+      return;
+    }
     try {
       const res = await fetch("/api/harnesses", { headers: getAuthHeaders() });
       if (!res.ok) return;
@@ -238,12 +537,57 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    void fetchBootstrap({ initSession: true });
-    void fetchHarnessesInfo();
+    let cancelled = false;
+    const init = async () => {
+      if (forceStandalone) {
+        activateStandalone({ initSession: true });
+        return;
+      }
+      const ok = await fetchBootstrap({ initSession: true });
+      if (cancelled) return;
+      if (ok) {
+        await fetchHarnessesInfo();
+      } else {
+        activateStandalone({ initSession: true });
+      }
+    };
+    void init();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Connect WebSocket when token or currentSessionId changes
+  // Connect Transport (Standalone browser sandbox OR WebSocket server)
   useEffect(() => {
+    if (runtimeMode === "detecting") return;
+
+    if (runtimeMode === "standalone") {
+      const engine = ensureStandaloneEngine();
+      const targetSession = currentSessionId || engine.getActiveSession().id;
+      const localTransport = engine.createTransport(targetSession);
+      transportRef.current = localTransport;
+
+      const unsub = localTransport.onFrame((frame: ServerFrame) => {
+        dispatch({ kind: "frame", frame });
+        if (frame.type === "snapshot" && frame.payload.workspace) {
+          setCurrentWorkspace(frame.payload.workspace);
+        }
+        if (
+          frame.type === "event" &&
+          frame.payload.type === "run.finished"
+        ) {
+          setSessions(engine.listSessions(false));
+        }
+      });
+
+      localTransport.connect();
+
+      return () => {
+        unsub();
+        localTransport.disconnect();
+      };
+    }
+
     const loc = window.location;
     const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
     const wsHost = loc.host || "127.0.0.1:53292";
@@ -272,7 +616,7 @@ export const App: React.FC = () => {
       unsub();
       wsTransport.disconnect();
     };
-  }, [currentToken, currentSessionId]);
+  }, [runtimeMode, currentToken, currentSessionId]);
 
   const handleSelectSession = (sessionId: string) => {
     if (sessionId === currentSessionId) return;
@@ -292,14 +636,18 @@ export const App: React.FC = () => {
 
   const handleRenameSession = async (sessionId: string, newTitle: string) => {
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: newTitle }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "重命名会话失败");
+      if (runtimeMode === "standalone") {
+        await ensureStandaloneEngine().renameSession(sessionId, newTitle);
+      } else {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: newTitle }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || "重命名会话失败");
+        }
       }
       setSessions((prev) =>
         prev.map((s) => (s.id === sessionId ? { ...s, title: newTitle } : s)),
@@ -313,6 +661,17 @@ export const App: React.FC = () => {
   const handleArchiveSession = async (sessionId: string) => {
     const targetTitle = sessions.find((s) => s.id === sessionId)?.title || sessionId;
     try {
+      if (runtimeMode === "standalone") {
+        const engine = ensureStandaloneEngine();
+        await engine.archiveSession(sessionId);
+        const remaining = engine.listSessions(false);
+        setSessions(remaining);
+        if (currentSessionId === sessionId && remaining.length > 0) {
+          handleSelectSession(remaining[0]!.id);
+        }
+        notify({ type: "success", message: `已归档群聊「${targetTitle}」` });
+        return;
+      }
       const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
         method: "DELETE",
       });
@@ -333,6 +692,11 @@ export const App: React.FC = () => {
 
   const handleResetSeatMemory = async (seatId: string) => {
     const seatName = state.seats[seatId]?.label || seatId.split("/").pop() || seatId;
+    if (runtimeMode === "standalone") {
+      await ensureStandaloneEngine().resetSeatMemory(seatId);
+      notify({ type: "success", message: `已清空 ${seatName} 的记忆与上下文` });
+      return;
+    }
     const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}/reset?t=${token}`, {
       method: "POST",
@@ -364,6 +728,18 @@ export const App: React.FC = () => {
     role: "lead" | "worker";
     label?: string;
   }) => {
+    if (runtimeMode === "standalone") {
+      try {
+        await ensureStandaloneEngine().addSeat(seat);
+        const displayName = seat.label || seat.seatId.split("/").pop() || seat.seatId;
+        notify({ type: "success", message: `已将 ${displayName} 拉入群聊` });
+        return;
+      } catch (err: any) {
+        const msg = err?.message || "拉入成员失败";
+        notify({ type: "error", message: msg });
+        throw err;
+      }
+    }
     const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats?t=${token}`, {
       method: "POST",
@@ -382,6 +758,14 @@ export const App: React.FC = () => {
 
   const handleSetRole = async (seatId: string, role: "lead" | "worker") => {
     const seatName = state.seats[seatId]?.label || seatId.split("/").pop() || seatId;
+    if (runtimeMode === "standalone") {
+      await ensureStandaloneEngine().setSeatRole(seatId, role);
+      notify({
+        type: "success",
+        message: `已将 ${seatName} 设为 ${role === "lead" ? "Leader" : "Worker"}`,
+      });
+      return;
+    }
     const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}?t=${token}`, {
       method: "PATCH",
@@ -402,6 +786,11 @@ export const App: React.FC = () => {
 
   const handleRemoveSeat = async (seatId: string) => {
     const seatName = state.seats[seatId]?.label || seatId.split("/").pop() || seatId;
+    if (runtimeMode === "standalone") {
+      await ensureStandaloneEngine().removeSeat(seatId);
+      notify({ type: "success", message: `已将 ${seatName} 移出群聊` });
+      return;
+    }
     const token = currentToken || urlToken || "auto";
     const res = await fetch(`/api/seats/${encodeURIComponent(seatId)}?t=${token}`, {
       method: "DELETE",
@@ -442,6 +831,25 @@ export const App: React.FC = () => {
     if (prevSeat) {
       optimisticSeq += 1;
       dispatchSeatFrame({ ...prevSeat, disabled }, optimisticSeq);
+    }
+
+    if (runtimeMode === "standalone") {
+      try {
+        await ensureStandaloneEngine().toggleSeatDisabled(seatId, disabled);
+        const seatName = prevSeat?.label || seatId.split("/").pop() || seatId;
+        notify({
+          type: "info",
+          message: disabled ? `已禁止调用成员 ${seatName}` : `已恢复启用成员 ${seatName}`,
+        });
+      } catch (err) {
+        if (prevSeat) {
+          dispatchSeatFrame(prevSeat, optimisticSeq + 1);
+        }
+        const msg = err instanceof Error ? err.message : "切换成员状态失败";
+        notify({ type: "error", message: msg });
+        throw err instanceof Error ? err : new Error(msg);
+      }
+      return;
     }
 
     const token = currentToken || urlToken || "auto";
@@ -491,6 +899,27 @@ export const App: React.FC = () => {
     for (const seat of prevMatchingSeats) {
       optimisticSeq += 1;
       dispatchSeatFrame({ ...seat, disabled }, optimisticSeq);
+    }
+
+    if (runtimeMode === "standalone") {
+      try {
+        await ensureStandaloneEngine().toggleHarnessDisabled(harnessId, disabled);
+        await fetchHarnessesInfo();
+        notify({
+          type: "info",
+          message: disabled ? `已禁用 Harness: ${harnessId}` : `已启用 Harness: ${harnessId}`,
+        });
+      } catch (err) {
+        setHarnessesInfo(prevHarnessesInfo);
+        for (const seat of prevMatchingSeats) {
+          optimisticSeq += 1;
+          dispatchSeatFrame(seat, optimisticSeq);
+        }
+        const msg = err instanceof Error ? err.message : "切换 Harness 状态失败";
+        notify({ type: "error", message: msg });
+        throw err instanceof Error ? err : new Error(msg);
+      }
+      return;
     }
 
     const token = currentToken || urlToken || "auto";
@@ -575,6 +1004,10 @@ export const App: React.FC = () => {
     setComposerDraft({ text, seq: Date.now(), append: false });
   };
 
+  const handleInsertDraft = (text: string, append = true) => {
+    setComposerDraft({ text, seq: Date.now(), append });
+  };
+
   const handleRecallMessage = (msg: ChatMessage) => {
     const ts = new Date().toISOString().slice(11, 19);
     dispatch({
@@ -655,12 +1088,14 @@ export const App: React.FC = () => {
       },
     });
 
-    const token = currentToken || urlToken || "auto";
-    fetch(`/api/sessions/${encodeURIComponent(currentSessionId)}/cancel?t=${token}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: reason || "用户手动暂停思考" }),
-    }).catch(() => {});
+    if (runtimeMode !== "standalone") {
+      const token = currentToken || urlToken || "auto";
+      fetch(`/api/sessions/${encodeURIComponent(currentSessionId)}/cancel?t=${token}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason || "用户手动暂停思考" }),
+      }).catch(() => {});
+    }
     notify({ type: "info", message: "已暂停当前执行中的成员" });
   };
 
@@ -700,6 +1135,11 @@ export const App: React.FC = () => {
     setIsCompacting(true);
     try {
       if (!currentSessionId) return;
+      if (runtimeMode === "standalone") {
+        await ensureStandaloneEngine().compactSession(currentSessionId);
+        notify({ type: "success", message: "已完成上下文压缩并保留轻量摘要" });
+        return;
+      }
       const headers: Record<string, string> = {};
       if (currentToken) headers["Authorization"] = `Bearer ${currentToken}`;
       const res = await fetch(
@@ -730,6 +1170,23 @@ export const App: React.FC = () => {
     } finally {
       setIsCompacting(false);
     }
+  };
+
+  const handleResetStandaloneDemo = async () => {
+    if (runtimeMode !== "standalone") return;
+    const engine = ensureStandaloneEngine();
+    const freshSession = await engine.resetDemoData();
+    setSessions(engine.listSessions(false));
+    setHarnessesInfo(engine.getHarnessVisuals());
+    setHasByokConfigured(engine.hasByokConfigured());
+    dispatch({ kind: "switch_session", sessionId: freshSession.id });
+    setCurrentSessionId(freshSession.id);
+    setCurrentWorkspace(freshSession.workspace);
+    const frames = engine.getInitialFrames(freshSession.id);
+    for (const frame of frames) {
+      dispatch({ kind: "frame", frame });
+    }
+    notify({ type: "success", message: "已重置本浏览器内的 StudyHack 演示数据" });
   };
 
   const handleAgentSurfaceAction = (
@@ -858,12 +1315,34 @@ export const App: React.FC = () => {
     currentToken: currentToken || urlToken || "",
     availableHarnesses,
     harnessesInfo,
+    runtimeMode,
+    hasByokConfigured,
+    standaloneEngine: runtimeMode === "standalone" ? ensureStandaloneEngine() : null,
+    onResetStandaloneDemo: handleResetStandaloneDemo,
     theme,
     onToggleTheme: handleToggleTheme,
     showLeftPanel,
     setShowLeftPanel,
     showRightPanel,
     setShowRightPanel,
+    showDevPanel,
+    setShowDevPanel,
+    devPanelTab,
+    setDevPanelTab,
+    devPanelExpanded,
+    setDevPanelExpanded: handleToggleDevExpanded,
+    panelLayout,
+    draggingPanelId,
+    setDraggingPanelId,
+    onResizePanel: handleResizePanel,
+    onResetPanelSize: handleResetPanelSize,
+    onResizeInnerPanel: handleResizeInnerPanel,
+    onResetInnerPanelSize: handleResetInnerPanelSize,
+    onReorderPanels: handleReorderPanels,
+    onResetPanelLayout: handleResetPanelLayout,
+    gitStatus,
+    onRefreshGitStatus: fetchGitStatus,
+    onInsertDraft: handleInsertDraft,
     isCompacting,
     onCompactContext: handleCompactContext,
     isTauri: IS_TAURI,

@@ -24,6 +24,7 @@ import { compileAgentA2uiContent } from "@orbit/a2ui/agent";
 import type { JournalStore } from "./journal.js";
 import type { SessionStore } from "./session-store.js";
 import type { AttachmentStore } from "./attachment-store.js";
+import type { OrbitLogger } from "./logger.js";
 import { toSeatView, toTaskView } from "./views.js";
 import {
   formatAvailableWorkers,
@@ -46,6 +47,8 @@ export interface WebSocketContext {
   getSecrets?: () => string[];
   compactSessionNotes?: Map<string, string>;
   groupContext?: GroupContextTracker;
+  seatWorktrees?: Map<string, string>;
+  orbitLogger?: OrbitLogger;
   onAuthoritativeSinkReady?: (emit: (frame: ServerFrame, sessionId?: string) => void) => void;
 }
 
@@ -248,6 +251,9 @@ export function setupWebSocket(
         : undefined);
 
     if (providedToken !== ctx.token) {
+      ctx.orbitLogger?.warn("ws", "WebSocket connection rejected: unauthorized token", {
+        source: "/ws",
+      });
       socket.close(1008, "Invalid token");
       return;
     }
@@ -255,6 +261,10 @@ export function setupWebSocket(
     // S2-3: Determine subscribed session ID
     const targetSessionId = query?.session || ctx.sessionStore.getActive().id;
     socketSessionMap.set(socket, targetSessionId);
+    ctx.orbitLogger?.info("ws", "WebSocket client connected", {
+      source: "/ws",
+      sessionId: targetSessionId,
+    });
 
     // 2. Race-free subscription: buffer events before snapshot is sent
     const pendingBuffer: ServerFrame[] = [];
@@ -547,12 +557,14 @@ export function setupWebSocket(
 
           try {
             const baseGoal = `[A2UI Action] 用户在界面 Surface "${frame.payload.surfaceId}" 点击/提交了动作 "${frame.payload.name}" (source="${frame.payload.sourceComponentId}")。\n动作上下文: ${JSON.stringify(frame.payload.context)}`;
+            const boundWorktree = ctx.seatWorktrees?.get(targetSeat.seatId);
             const envelope = ctx.router.createTask({
               from: "agent://user/console",
               to: targetSeat.seatId,
               intent: "ask",
               goal: baseGoal,
               clientMsgId: frame.payload.clientMsgId,
+              ...(boundWorktree ? { constraints: { cwd: boundWorktree } } : {}),
               context: {
                 a2uiAction: {
                   surfaceId: frame.payload.surfaceId,
@@ -724,6 +736,7 @@ export function setupWebSocket(
                 ? `${frame.payload.clientMsgId}:${targetSeat.seatId}`
                 : undefined;
 
+              const boundWorktree = ctx.seatWorktrees?.get(targetSeat.seatId);
               const envelope = ctx.router.createTask({
                 from: "agent://user/console",
                 to: targetSeat.seatId,
@@ -731,6 +744,7 @@ export function setupWebSocket(
                 goal: taskGoal,
                 clientMsgId: frame.payload.clientMsgId,
                 idempotencyKey: turnIdempotencyKey,
+                ...(boundWorktree ? { constraints: { cwd: boundWorktree } } : {}),
                 context:
                   targetSeat.role === "lead"
                     ? { groupMembers: roster, availableWorkers }
@@ -1105,8 +1119,13 @@ export function setupWebSocket(
     });
 
     socket.on("close", () => {
+      const closedSess = socketSessionMap.get(socket);
       socketSessionMap.delete(socket);
       activeSockets.delete(socket);
+      ctx.orbitLogger?.debug("ws", "WebSocket client disconnected", {
+        source: "/ws",
+        sessionId: closedSess,
+      });
     });
 
     socket.on("error", () => {

@@ -1,10 +1,17 @@
 import { spawn } from "node:child_process";
+import {
+  HARNESS_CATALOG,
+  type HarnessCategory,
+  type HarnessTransport,
+} from "@orbit/protocol";
 import type { OrbitConfig } from "./config.js";
 import type { SeatRegistry } from "@orbit/orchestrator";
 
 export interface HarnessView {
   id: string;
   name: string;
+  category?: HarnessCategory;
+  transport?: HarnessTransport;
   configured: boolean;
   disabled?: boolean;
   status: "ok" | "missing" | "error";
@@ -19,58 +26,22 @@ export interface HarnessView {
 export interface KnownHarnessMeta {
   id: string;
   name: string;
+  category: HarnessCategory;
+  transport: HarnessTransport;
   defaultModel: string;
   defaultVersionCommand: string[];
   installCommand: string;
 }
 
-export const KNOWN_HARNESSES: KnownHarnessMeta[] = [
-  {
-    id: "claude-code",
-    name: "Claude Code",
-    defaultModel: "claude-sonnet-5-5",
-    defaultVersionCommand: ["claude", "--version"],
-    installCommand: "npm install -g @anthropic-ai/claude-code",
-  },
-  {
-    id: "codex",
-    name: "Codex",
-    defaultModel: "gemini-3.8-flash",
-    defaultVersionCommand: ["codex", "--version"],
-    installCommand: "brew install codex",
-  },
-  {
-    id: "dsh",
-    name: "DeepSeek Harness",
-    defaultModel: "deepseek-chat",
-    defaultVersionCommand: [
-      "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
-      "--version",
-    ],
-    installCommand: "Install DeepSeek Harness Desktop App",
-  },
-  {
-    id: "opencode",
-    name: "OpenCode",
-    defaultModel: "auto",
-    defaultVersionCommand: ["opencode", "--version"],
-    installCommand: "npm install -g opencode",
-  },
-  {
-    id: "openclaw",
-    name: "OpenClaw",
-    defaultModel: "auto",
-    defaultVersionCommand: ["openclaw", "--version"],
-    installCommand: "npm install -g openclaw",
-  },
-  {
-    id: "hermes",
-    name: "Hermes",
-    defaultModel: "auto",
-    defaultVersionCommand: ["hermes", "--version"],
-    installCommand: "npm install -g hermes",
-  },
-];
+export const KNOWN_HARNESSES: KnownHarnessMeta[] = HARNESS_CATALOG.map((entry) => ({
+  id: entry.id,
+  name: entry.name,
+  category: entry.category,
+  transport: entry.defaultTransport,
+  defaultModel: entry.defaultModel,
+  defaultVersionCommand: [...entry.defaultVersionCommand],
+  installCommand: entry.installCommand,
+}));
 
 /**
  * Semver regex supporting pre-releases like 0.2.1-rc.5 or 2.1.309-beta.1
@@ -264,6 +235,28 @@ export class HarnessVersionService {
       const versionCmd =
         harnessCfg?.versionCommand || meta.defaultVersionCommand;
 
+      const effectiveTransport: HarnessTransport =
+        harnessCfg?.transport && harnessCfg.transport !== "auto"
+          ? harnessCfg.transport
+          : meta.transport;
+
+      if (meta.id === "pty" && (!versionCmd || versionCmd.length === 0)) {
+        return {
+          id: meta.id,
+          name: meta.name,
+          category: meta.category,
+          transport: effectiveTransport,
+          configured: isConfigured,
+          disabled: harnessCfg?.disabled ? true : undefined,
+          status: "ok",
+          cliVersion: "builtin",
+          adapterName,
+          adapterVersion,
+          checkedAt,
+          installCommand: meta.installCommand,
+        };
+      }
+
       const probe = await probeCliVersion(
         versionCmd,
         5000,
@@ -273,6 +266,8 @@ export class HarnessVersionService {
       return {
         id: meta.id,
         name: meta.name,
+        category: meta.category,
+        transport: effectiveTransport,
         configured: isConfigured,
         disabled: harnessCfg?.disabled ? true : undefined,
         status: probe.status,

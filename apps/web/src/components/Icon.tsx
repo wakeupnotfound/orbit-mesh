@@ -1,5 +1,6 @@
 import React from "react";
 import { Crown } from "lucide-react";
+import { HARNESS_CATALOG } from "@orbit/protocol";
 
 /** Single icon wrapper so Lucide icon scale and stroke remain crisp across A2UI themes. */
 export function Icon({
@@ -32,14 +33,9 @@ export function Icon({
   );
 }
 
-const HARNESS_LETTER: Record<string, string> = {
-  "claude-code": "C",
-  codex: "X",
-  dsh: "D",
-  opencode: "O",
-  openclaw: "K",
-  hermes: "H",
-};
+const HARNESS_LETTER: Record<string, string> = Object.fromEntries(
+  HARNESS_CATALOG.map((entry) => [entry.id, entry.shortLetter])
+);
 
 export function HarnessBadge({
   harness,

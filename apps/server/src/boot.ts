@@ -10,8 +10,6 @@ import { AttachmentStore } from "./attachment-store.js";
 import { toSeatView } from "./views.js";
 
 import type { AgentAdapter } from "@orbit/adapter-sdk";
-import { AcpAdapter } from "@orbit/adapter-acp";
-import { DshAdapter } from "@orbit/adapter-dsh";
 import {
   Dispatcher,
   EventBus,
@@ -22,9 +20,16 @@ import {
 import {
   agentNameMatchesHarness,
   collectSecretsFromConfig,
+  HARNESS_CATALOG,
+  redactSensitiveText,
   redactSensitiveValue,
-  type HarnessKind,
 } from "@orbit/protocol";
+import {
+  createAdapterForHarness,
+  quickBinaryExists,
+  resolveDefaultHarnessConfig,
+} from "./harness-factory.js";
+import { PtySessionManager, setupPtyWebSocket } from "./workspace-pty.js";
 
 import {
   initialStoreState,
@@ -38,6 +43,7 @@ import { setupMcp } from "./mcp.js";
 import { GroupContextTracker } from "./group-chat.js";
 import os from "node:os";
 import { JournalStore } from "./journal.js";
+import { OrbitLogger, setupLogsWebSocket, type LogLevel } from "./logger.js";
 import {
   reclaimOrphanChildren,
   reclaimStaleServer,
@@ -61,6 +67,7 @@ export interface BootOptions {
   homeDir?: string;
   webDistDir?: string;
   storeMode?: "full" | "metadata";
+  logLevel?: LogLevel;
 }
 
 export interface OrbitServerInstance {
@@ -74,6 +81,7 @@ export interface OrbitServerInstance {
   port: number;
   url: string;
   journal: JournalStore;
+  orbitLogger: OrbitLogger;
   sessionStore: SessionStore;
   attachmentStore: AttachmentStore;
   getProjection: (sessionId?: string) => StoreState;
@@ -151,6 +159,28 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     } catch {}
   }
 
+  const getRuntimeSecrets = () => collectSecretsFromConfig(config, token);
+
+  const orbitLogger = new OrbitLogger({
+    dir: resolvedHome,
+    minLevel: opts.logLevel ?? config.logging?.level ?? "info",
+    maxMemoryEntries: config.logging?.maxMemoryEntries,
+    maxFileBytes: config.logging?.maxFileBytes,
+    maxRotatedFiles: config.logging?.maxRotatedFiles,
+    mirrorToStderr: false,
+    getSecrets: getRuntimeSecrets,
+  });
+  orbitLogger.init();
+  orbitLogger.info("server", "Orbit Mesh booting", {
+    source: "boot",
+    meta: {
+      configSource: loaded.source,
+      minLevel: orbitLogger.getMinLevel(),
+      configuredHarnesses: Object.keys(config.harnesses).length,
+      configuredSeats: config.seats.length,
+    },
+  });
+
   // C: Reclaim any stale server occupying this ORBIT_HOME first (prevents 2 servers on 1 ledger)
   await reclaimStaleServer(resolvedHome, opts.logger !== false);
 
@@ -223,10 +253,11 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     sessionProjections.set(sid, current);
   };
 
-  const getRuntimeSecrets = () => collectSecretsFromConfig(config, token);
   const compactSessionNotes = new Map<string, string>();
   const groupContext = new GroupContextTracker();
   const authoritativeSink: { emit?: (frame: any, sessionId?: string) => void } = {};
+  const ptyManager = new PtySessionManager(orbitLogger);
+  const seatWorktrees = new Map<string, string>();
 
   // Restore state from journal on startup (S3 / S4 & S2-1)
   journal.isReplaying = true;
@@ -322,6 +353,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     } catch (err: any) {
       seat.status = "error";
       seat.lastSeenAt = new Date().toISOString();
+      orbitLogger.warn("harness", `Deferred reload failed for ${seatId}: ${err?.message || String(err)}`, {
+        source: seatId,
+      });
       if (diagnostics) {
         console.warn(`[boot] Deferred reload failed for ${seatId}: ${err?.message || String(err)}`);
       }
@@ -329,10 +363,106 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     registry.onSeatChange?.(seat);
   };
 
+  // Subscribe EventBus lifecycle milestones to structured logger
+  const unsubBusLogs = bus.subscribe((event) => {
+    if (event.type === "text.delta") return;
+    if (event.type === "run.started") {
+      orbitLogger.info("agent", `Run started (${event.runId})`, {
+        source: event.taskId || event.seatId || "dispatcher",
+        meta: { runId: event.runId, taskId: event.taskId, seatId: event.seatId },
+      });
+    } else if (event.type === "run.finished") {
+      const lvl: LogLevel =
+        event.status === "failed"
+          ? "error"
+          : event.status === "cancelled" || event.status === "timeout" || event.status === "interrupted"
+            ? "warn"
+            : "info";
+      orbitLogger.log(
+        lvl,
+        "agent",
+        `Run finished (${event.runId}): ${event.status}${event.error ? ` — ${event.error}` : ""}`,
+        {
+          source: event.runId,
+          meta: {
+            status: event.status,
+            ...(event.usage ? { usage: event.usage } : {}),
+            ...(event.error ? { error: event.error } : {}),
+          },
+        }
+      );
+    } else if (event.type === "tool.call") {
+      orbitLogger.debug("agent", `Tool call: ${event.name}`, {
+        source: event.runId,
+        meta: { toolCallId: event.toolCallId },
+      });
+    } else if (event.type === "approval.requested") {
+      orbitLogger.warn("agent", `Approval requested: ${event.title}`, {
+        source: event.approvalId,
+        meta: { detail: event.detail, runId: event.runId },
+      });
+    } else if (event.type === "adapter.warn") {
+      orbitLogger.warn("harness", event.message, {
+        source: event.code || "adapter",
+        meta: { runId: event.runId },
+      });
+    } else if (event.type === "seat.ready") {
+      orbitLogger.info("harness", `Seat ready: ${event.seatId}`, {
+        source: event.seatId,
+      });
+    }
+  });
+
   // Build Fastify Server
   const server = fastify({
     logger: opts.logger !== false,
     bodyLimit: 35 * 1024 * 1024,
+  });
+
+  server.addHook("onRequest", async (req) => {
+    (req as any).__orbitStartMs = Date.now();
+  });
+
+  server.addHook("onResponse", async (req, reply) => {
+    const startMs = (req as any).__orbitStartMs;
+    const durationMs = typeof startMs === "number" ? Date.now() - startMs : 0;
+    const safeUrl = redactSensitiveText(req.raw.url || req.url || "/", {
+      extraSecrets: getRuntimeSecrets(),
+      redactPaths: false,
+    });
+    const isNoisyPoll =
+      req.method === "GET" &&
+      (safeUrl.startsWith("/api/logs") ||
+        safeUrl.startsWith("/api/workspace/git/status") ||
+        safeUrl.startsWith("/api/workspace/pty/sessions"));
+    const level: LogLevel =
+      reply.statusCode >= 500
+        ? "error"
+        : reply.statusCode >= 400
+          ? "warn"
+          : isNoisyPoll
+            ? "debug"
+            : "info";
+    orbitLogger.log(
+      level,
+      "http",
+      `${req.method} ${safeUrl} -> ${reply.statusCode} (${durationMs}ms)`,
+      {
+        source: "fastify",
+        meta: { method: req.method, statusCode: reply.statusCode, durationMs },
+      }
+    );
+  });
+
+  server.addHook("onError", async (req, reply, err) => {
+    const safeUrl = redactSensitiveText(req.raw.url || req.url || "/", {
+      extraSecrets: getRuntimeSecrets(),
+      redactPaths: false,
+    });
+    orbitLogger.error("http", `${req.method} ${safeUrl} failed: ${err.message}`, {
+      source: "fastify",
+      meta: { statusCode: reply.statusCode },
+    });
   });
 
   await server.register(fastifyWebsocket);
@@ -365,9 +495,23 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     getSecrets: getRuntimeSecrets,
     compactSessionNotes,
     groupContext,
+    seatWorktrees,
+    orbitLogger,
     onAuthoritativeSinkReady: (emit) => {
       authoritativeSink.emit = emit;
     },
+  });
+
+  setupPtyWebSocket(server, {
+    token,
+    ptyManager,
+    registry,
+    getSecrets: getRuntimeSecrets,
+  });
+
+  setupLogsWebSocket(server, {
+    token,
+    orbitLogger,
   });
 
   setupMcp(server, {
@@ -378,6 +522,8 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     token,
     config,
     groupContext,
+    seatWorktrees,
+    orbitLogger,
     getProjection,
     getSecrets: getRuntimeSecrets,
   });
@@ -402,6 +548,9 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     },
     compactSessionNotes,
     groupContext,
+    ptyManager,
+    seatWorktrees,
+    orbitLogger,
     getSecrets: getRuntimeSecrets,
   });
 
@@ -497,30 +646,17 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
           }
         }
       }
-      if (harnessName === "dsh") {
-        const adapter = new DshAdapter({
-          binPath: hConfig.command,
-          args: hConfig.args,
-          env: resolvedHarnessEnv,
-        });
-        adapters.set(harnessName, adapter);
-        registry.registerAdapter(harnessName, adapter);
-        adapter.onEvent((event) => bus.emit(event));
-      } else {
-        const adapter = new AcpAdapter({
-          kind: harnessName as HarnessKind,
-          command: hConfig.command,
-          args: hConfig.args,
-          env: resolvedHarnessEnv,
-        });
-        adapters.set(harnessName, adapter);
-        registry.registerAdapter(harnessName, adapter);
-        adapter.onEvent((event) => bus.emit(event));
-      }
+      const adapter = createAdapterForHarness(harnessName, hConfig, {
+        resolvedEnv: resolvedHarnessEnv,
+        secrets: getRuntimeSecrets(),
+      });
+      adapters.set(harnessName, adapter);
+      registry.registerAdapter(harnessName, adapter);
+      adapter.onEvent((event) => bus.emit(event));
     }
   }
 
-  // 2. probe() each harness in parallel so slow cold-starts do not stack serially
+  // 2. probe() each configured/overridden harness in parallel so slow cold-starts do not stack serially
   const probedCaps = new Map<string, any>();
   await Promise.all(
     Array.from(adapters.entries()).map(async ([harnessName, adapter]) => {
@@ -528,6 +664,10 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         const caps = await adapter.probe();
         probedCaps.set(harnessName, caps);
         availableHarnesses.add(harnessName);
+        orbitLogger.info("harness", `Harness probed: ${harnessName}`, {
+          source: harnessName,
+          meta: { streaming: caps.streaming, mcp: Boolean(caps.mcpCapabilities) },
+        });
         if (diagnostics) {
           // F6-P3-2 regression fix: diagnostics gate means sidecar mode reaches this line,
           // so the exit MUST be stderr (console.warn). console.log here polluted the
@@ -535,12 +675,41 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
           console.warn(`[${harnessName}] Harness probed successfully (streaming: ${caps.streaming}, mcp: ${Boolean(caps.mcpCapabilities)})`);
         }
       } catch (err: any) {
+        orbitLogger.warn("harness", `Harness unavailable (${harnessName}): ${err.message}`, {
+          source: harnessName,
+        });
         if (diagnostics) {
           console.warn(`[${harnessName}] Harness unavailable: ${err.message}; skipping`);
         }
       }
     })
   );
+
+  // 2b. Fast zero-config auto-discovery across HARNESS_CATALOG for CLIs not listed in orbit.config.json
+  // (Skipped when adaptersOverride is provided; registers adapters without slow npx cold-start probes.)
+  if (!opts.adaptersOverride) {
+    await Promise.all(
+      HARNESS_CATALOG.map(async (meta) => {
+        if (adapters.has(meta.id) || meta.id === "pty") return;
+        const probeBin = meta.defaultVersionCommand[0];
+        if (!probeBin) return;
+        const found = await quickBinaryExists(probeBin);
+        if (!found) return;
+        const defaultCfg = resolveDefaultHarnessConfig(meta.id);
+        const adapter = createAdapterForHarness(meta.id, defaultCfg, {
+          secrets: getRuntimeSecrets(),
+        });
+        adapters.set(meta.id, adapter);
+        registry.registerAdapter(meta.id, adapter);
+        adapter.onEvent((event) => bus.emit(event));
+        availableHarnesses.add(meta.id);
+        orbitLogger.debug("harness", `Auto-discovered installed CLI harness: ${meta.id}`, {
+          source: meta.id,
+          meta: { bin: probeBin, transport: defaultCfg.transport },
+        });
+      })
+    );
+  }
 
   // 3. Pre-register seats in deterministic config order, then createSeat() concurrently
   const pendingSeats: Array<{
@@ -650,10 +819,17 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
           }
         }
 
+        orbitLogger.info("harness", `Seat created and registered: ${seatCfg.seatId}`, {
+          source: seatCfg.harness,
+          meta: { role: seatCfg.role, model: entry.model },
+        });
         if (opts.logger !== false) {
           console.log(`[${seatCfg.harness}] Seat ${seatCfg.seatId} created and registered (role: ${seatCfg.role})`);
         }
       } catch (err: any) {
+        orbitLogger.warn("harness", `Failed to create seat ${seatCfg.seatId}: ${err.message}`, {
+          source: seatCfg.harness,
+        });
         if (diagnostics) {
           console.warn(`[${seatCfg.harness}] Failed to create seat ${seatCfg.seatId}: ${err.message}; registered as offline`);
         }
@@ -687,6 +863,8 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     watchdogTimer.unref();
 
     try {
+      orbitLogger.info("server", "Orbit Mesh shutting down", { source: "shutdown" });
+      unsubBusLogs();
       for (const task of dispatcher.listTasks()) {
         if (task.state === "queued" || task.state === "running") {
           await dispatcher.cancel(task.envelope.taskId, "Server shutting down");
@@ -703,8 +881,10 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
         }
       }
 
+      ptyManager.disposeAll();
       unregisterServerPid(journal.dir);
       journal.close();
+      orbitLogger.close();
       await server.close();
       clearTimeout(watchdogTimer);
     } catch {
@@ -713,6 +893,10 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
   };
 
   const url = `http://${effectiveHost}:${actualPort}/?t=${token}`;
+  orbitLogger.info("server", `Orbit Mesh ready on ${effectiveHost}:${actualPort}`, {
+    source: "boot",
+    meta: { port: actualPort, host: effectiveHost, availableHarnesses: Array.from(availableHarnesses) },
+  });
 
   return {
     server,
@@ -725,6 +909,7 @@ export async function bootServer(opts: BootOptions = {}): Promise<OrbitServerIns
     port: actualPort,
     url,
     journal,
+    orbitLogger,
     sessionStore,
     attachmentStore,
     getProjection,

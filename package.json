@@ -1,6 +1,6 @@
 {
   "name": "orbit-mesh",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -11,6 +11,7 @@
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build -w @orbit/web && npm run build -w @orbit/server && npm run build -w @orbit/desktop",
+    "build:qoder": "npm run build:standalone -w @orbit/web",
     "start": "node apps/server/dist/index.js --config ./orbit.config.json",
     "desktop": "npm run dev -w @orbit/desktop",
     "desktop:build": "npm run build -w @orbit/desktop"

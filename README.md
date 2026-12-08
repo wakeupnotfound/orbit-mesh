@@ -1,112 +1,93 @@
 # Orbit Mesh
 
-[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
 [![A2UI](https://img.shields.io/badge/A2UI-v1.0-purple.svg)]()
 [![Node.js](https://img.shields.io/badge/node-20%2B-brightgreen.svg)]()
-![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
-> **让异构编码 Agent 在同一个多席位工作区协同作战——`@` 点名路由、MCP 主从派活、A2UI v1.0 实时交互渲染与全程事件溯源。**
+Orbit Mesh 是一个面向多编码 Agent 的群聊编排工作台与桌面应用（A2UI v1.0），提供 Web 服务与 Tauri v2 原生桌面端两种运行形态。项目通过 ACP、MCP 和通用 PTY 透传层将不同终端 Agent 接入同一工作区，在单界面内完成群聊协作、任务派发、代码差异审查、Git Worktree 隔离、交互式终端和结构化日志排查。
 
-**Orbit Mesh** 是面向异构 AI Agent 的多席位协作编排平台与桌面 / Web 工作区。它通过标准化协议（ACP / MCP）与 **A2UI v1.0**，将 **Claude Code**、**Codex**、**DeepSeek Harness (DSH)**、**OpenCode**、**OpenClaw** 等不同编码 Agent 接入同一协作网格，在统一工作台中完成群聊点名、任务拆解派发、并发执行、审批交互与成果复核。
-
----
-
-## 核心特性
-
-- 💬 **多 Agent 群聊工作区与 `@` 点名路由**：在同一会话中编排多个异构 Agent 席位，支持 `@席位名` / `@harness` 定向提问、`@all` / `@所有人` 全员广播；未指定 `@` 时默认由 Lead 席位接管响应。
-- 🧩 **A2UI v1.0 交互式工作区渲染**：内置 `@orbit/a2ui` 与 `@a2ui/react`，支持 Agent 通过 MCP 工具 `mesh.render_ui` 或内联 `<a2ui>...</a2ui>` Express 语法动态生成结构化卡片与交互组件，并集成多模态附件上传、审批收件箱（Approval Inbox）与席位实时遥测。
-- 👑 **主从协作与标准 MCP 编排**：提供 `mesh.list_agents`、`mesh.delegate`、`mesh.status`、`mesh.cancel`、`mesh.render_ui` 标准 MCP 工具，支持 Lead 自动拆解并向 Worker 席位派发子任务、追踪或取消任务，并在完成后统一复核聚合。
-- 📜 **事件溯源、持久化账本与自动脱敏**：全系统状态基于不可篡改的事件日志 `.orbit/events.jsonl`（单调自增 `seq`）与共享纯函数投影库 `@orbit/projection` 构建，服务重启或页面刷新后 100% 原位恢复；协议层内置敏感信息脱敏（自动屏蔽 API Key、Bearer Token 等凭证）。
-- 🖥️ **Tauri v2 原生桌面端与动态席位管理**：基于 Bun 编译单文件后端 Sidecar（动态端口防冲突、Stdin EOF 看门狗防孤儿进程、单实例聚焦），并支持在 Web / 桌面端设置抽屉中动态管理席位、模型配置与 Harness CLI 版本探测。
+当服务端不可用或使用纯静态构建时，前端会自动切换为浏览器本地沙箱模式，访客数据独立保存在各自浏览器的 `localStorage` 中，并可在设置中填入自有 API Key（BYOK）直接调用兼容大模型接口。
 
 ---
 
-## 架构与目录结构
+## 功能说明
+
+- **多席位群聊与 `@` 路由**：支持同一会话编排多个异构 Agent 成员，通过 `@成员名` 或 `@harness` 定向发送指令，使用 `@all` 全员广播；未指定 `@` 时默认由 Lead 席位响应并复核结果。
+- **23 款 Harness 统一接入**：在 `packages/protocol/src/harnesses.ts` 中维护单一目录源，覆盖 Claude Code、OpenAI Codex、Gemini CLI、Grok CLI、DeepSeek Harness (DSH)、Qwen Code、Kimi CLI、Qoder CLI、OpenCode、Aider、Cline CLI、Goose、Kilo Code CLI、OpenClaw、Hermes、Pi、Cursor Agent、GitHub Copilot CLI、Kiro CLI、Amp、Factory Droid、Augment CLI 以及通用自定义 PTY。后端按协议路由至 ACP、DSH 或 PTY，并自动探测本机已安装的命令行工具。
+- **开发者工作台**：
+  - **差异审查**：支持 Unified / Split 视图切换、文件暂存与提交、查看提交历史，并可针对具体代码行添加审查批注后一键发送给指定 Agent。
+  - **Git Worktree 隔离**：为不同 Agent 席位创建和绑定独立 Git Worktree 目录，避免多 Agent 同时改代码互相覆盖；支持将 Worktree 变更合并回主分支，发生冲突时返回 409 并保留现场。
+  - **文件浏览与快捷命令**：浏览当前工作区或选中 Worktree 的源码并引用指定行号至对话栏；一键执行预设脚本或自定义命令。
+  - **交互式 PTY 终端**：基于 `@orbit/adapter-pty` 与 `/ws/pty` 在面板内打开原生交互式 Shell 或命令行 Agent（支持 `Ctrl+C`、ANSI 色彩解析、窗口自适应缩放、缺失 CLI 安装引导与输出截取发送）。
+  - **实时运行日志**：按 `DEBUG / INFO / WARN / ERROR` 与模块分类检索 `.orbit/logs/orbit.log.jsonl`，支持导出或直接发给 Agent 协助定位错误。
+- **可拖拽面板布局**：群聊会话、差异审查、群成员窗口支持边缘拖拽调宽（双击还原默认）与标题栏拖拽调整排列顺序，Diff 文件列表与源码目录树同样支持内部分隔条调整。
+- **MCP 编排与 A2UI v1.0 渲染**：内置 `mesh.list_agents`、`mesh.delegate`、`mesh.status`、`mesh.cancel`、`mesh.render_ui` 工具；Agent 返回的结构化清单与操作按钮可渲染为可交互卡片并回传操作结果，高危动作会触发审批弹窗等待确认。
+- **事件账本与凭证脱敏**：所有对话帧和状态变更按单调递增 `seq` 持久化至 `.orbit/events.jsonl`，重启后原位恢复；账本、WebSocket 广播与日志系统均自动遮蔽 API Key、Token 等敏感字段。
+
+---
+
+## 架构与模块说明
 
 ```text
-┌────────────────────────────── Orbit Mesh Workspace ──────────────────────────────┐
-│                                                                                  │
-│   Web / Desktop UI (apps/web: React 19 + Tailwind CSS v4 + @a2ui/react)          │
-│     │                                                                            │
-│     └── WebSocket / HTTP ───────────────────────────────────────────┐            │
-│                                                                     ▼            │
-│   Orbit Server (apps/server: Fastify 5 + MCP Server + Bun Sidecar)               │
-│     ├── GroupChat Router ─────────► @mention 解析 / 广播 / 默认 Lead 路由         │
-│     ├── EventBus & Seq Ledger ────► .orbit/events.jsonl (持久化账本 + 脱敏)        │
-│     ├── @orbit/projection ────────► Web 与 Server 共享的纯函数状态投影             │
-│     ├── @orbit/a2ui ──────────────► A2UI v1.0 线协议与 <a2ui> Express 编译器      │
-│     └── TaskRouter & SeatRegistry ► ACP / DSH 适配器连接多 Harness 席位          │
-│           ├── agent://claude-code/lead   ──► Claude Code ACP                     │
-│           ├── agent://codex/worker-1     ──► Codex ACP                           │
-│           └── agent://dsh/worker-1       ──► DeepSeek Harness CLI                │
-│                                                                                  │
-└──────────────────────────────────────────────────────────────────────────────────┘
+Orbit Mesh Workspace
+  ├── Web / Desktop UI (apps/web: React 19 + Tailwind CSS v4 + @a2ui/react)
+  │     └── HTTP / WebSocket (/ws, /ws/pty, /ws/logs)
+  └── Orbit Server (apps/server: Fastify 5 + MCP Server + Bun Sidecar)
+        ├── GroupChat & TaskRouter   @mention 解析、全员广播与主从派发
+        ├── EventBus & Journal       .orbit/events.jsonl 账本 + 脱敏
+        ├── OrbitLogger              .orbit/logs/orbit.log.jsonl 轮转日志
+        ├── PtySessionManager        /ws/pty 交互式伪终端会话管理
+        ├── Workspace Dev Services   Git Diff、Worktree 隔离、文件树与命令执行
+        └── Adapter Layer            ACP / DSH / PTY 多引擎适配
 ```
 
-### Monorepo 模块一览
-
-| 路径 | 包名 | 职责说明 |
+| 路径 | 包名 | 职责 |
 | :--- | :--- | :--- |
-| `apps/web` | `@orbit/web` | React 19 + Tailwind v4 工作区前端，集成 A2UI v1.0 渲染、群聊面板、审批收件箱与设置抽屉 |
-| `apps/server` | `@orbit/server` | Fastify 5 服务端，提供 HTTP/WS API、GroupChat 路由、MCP 工具服务与持久化账本 |
-| `apps/desktop` | `@orbit/desktop` | Tauri v2 桌面壳与 Bun Sidecar 打包脚本 |
-| `packages/a2ui` | `@orbit/a2ui` | A2UI v1.0 表面管理、组件目录与 `<a2ui>` Express DSL 编译 |
-| `packages/protocol` | `@orbit/protocol` | 协议 Schema（Zod）、事件帧定义与敏感信息脱敏 (`redact`) |
-| `packages/projection` | `@orbit/projection` | 零分叉共享领域投影器，将事件流还原为会话、消息、任务与 UI 状态 |
-| `packages/orchestrator` | `@orbit/orchestrator` | EventBus、SeatRegistry、TaskRouter 与并发调度器 Dispatcher |
-| `packages/adapter-sdk` | `@orbit/adapter-sdk` | Agent 适配器公共 SDK 与 ACP 客户端/会话转换封装 |
-| `packages/adapter-acp` | `@orbit/adapter-acp` | 通用 ACP 适配器（Claude Code、Codex 等） |
-| `packages/adapter-dsh` | `@orbit/adapter-dsh` | DeepSeek Harness (DSH) 专用适配器 |
-
----
-
-## 实机协作流程示例（Claude Code → Codex）
-
-```text
-1. 用户输入：
-   "请使用 mesh.delegate 委派 agent://codex/worker-1 统计 packages 目录下的 .ts 文件数量"
-
-2. Claude Code (Lead)：
-   • 接收请求后，调用 MCP 工具 mesh.list_agents / mesh.delegate 将子任务委派给 agent://codex/worker-1
-   • 可选通过 mesh.render_ui 在工作区中展示结构化任务卡片或进度视图
-
-3. Codex (Worker)：
-   • 接收子任务，在指定工作区独立执行统计命令并返回结果与执行证据
-
-4. Claude Code (Lead) 复核汇报：
-   • 接收 Worker 回传结果并在本地核对验证后，向用户输出最终汇总结论
-```
+| `apps/web` | `@orbit/web` | 前端工作台、A2UI 渲染、开发者面板、PTY 终端与日志视图 |
+| `apps/server` | `@orbit/server` | Fastify HTTP/WS/MCP 服务端、账本回放、Git/Worktree/PTY 接口与日志服务 |
+| `apps/desktop` | `@orbit/desktop` | Tauri v2 桌面端外壳与 Bun 单文件 Sidecar 编译脚本 |
+| `packages/protocol` | `@orbit/protocol` | 消息 Schema、23 款 Harness 目录定义与敏感信息脱敏规则 |
+| `packages/projection` | `@orbit/projection` | 前端与服务端共享的纯函数状态投影引擎 |
+| `packages/orchestrator` | `@orbit/orchestrator` | EventBus、席位注册表、任务路由与并发调度器 |
+| `packages/a2ui` | `@orbit/a2ui` | A2UI v1.0 协议目录、工作区界面定义与 `<a2ui>` DSL 编译器 |
+| `packages/adapter-sdk` | `@orbit/adapter-sdk` | ACP/JSON-RPC 连接、适配器公共抽象与测试桩 |
+| `packages/adapter-acp` | `@orbit/adapter-acp` | 基于 ACP 协议的命令行 Agent 适配器（如 Claude Code、Codex） |
+| `packages/adapter-dsh` | `@orbit/adapter-dsh` | DeepSeek Harness NDJSON 适配器 |
+| `packages/adapter-pty` | `@orbit/adapter-pty` | 通用伪终端透传适配器（Python3 PTY 桥接与 Pipe 兜底，无原生 `.node` 依赖） |
 
 ---
 
 ## 快速开始
 
 ### 前置依赖
-- **Node.js 20+**
-- 本地已安装并认证所需的 Agent CLI（如 `claude`、`codex`、`dsh`、`opencode`、`openclaw` 等）
-- 如需构建或运行 Tauri 桌面端，另需 Rust 工具链及对应平台依赖
+
+- Node.js 20 及以上
+- Git（如使用差异审查与 Worktree 隔离功能）
+- Python 3（可选，用于桌面与本地终端提供原生核态 PTY）
+- 本地安装至少一个 Agent CLI（如 `claude`、`codex`、`dsh`、`gemini`、`opencode` 等）
+- 构建 Tauri 桌面安装包时还需 Rust 工具链与 Bun
 
 ### 1. 安装依赖与初始化配置
 
 ```bash
-# 安装全仓依赖
 npm install
-
-# 复制示例配置并按需填写本地环境变量 / 模型与席位
 cp orbit.config.example.json orbit.config.json
 ```
 
-### 2. 编译、类型检查与测试
+编辑 `orbit.config.json` 填入所需环境变量或使用系统环境变量占位符（`${ANTHROPIC_API_KEY}`）。
+
+### 2. 类型检查、测试与构建
 
 ```bash
-# 编译前端、服务端与桌面端 Sidecar
-npm run build
-
-# 全仓 TypeScript 类型检查
+# 类型检查
 npm run typecheck
 
-# 运行全仓单元测试
+# 运行全部工作区测试与压力测试
 npm test
+
+# 构建前端、服务端与桌面端 Sidecar 二进制
+npm run build
 ```
 
 ### 3. 启动 Web 服务模式
@@ -114,23 +95,34 @@ npm test
 ```bash
 npm start
 ```
-该命令会以 `./orbit.config.json` 启动 `apps/server/dist/index.js`，终端将打印本地控制台访问地址（含鉴权 Token），在浏览器中打开即可使用。
 
-### 4. 启动桌面应用（Tauri v2 模式）
+启动后终端会输出带鉴权 Token 的本地访问地址（默认监听 `127.0.0.1:53292`）。
+
+### 4. 运行与打包 Tauri v2 桌面端
 
 ```bash
 # 开发模式启动桌面端
 npm run desktop
 
-# 打包桌面端发布产物
-npm run desktop:build
+# 构建平台原生安装包（如 macOS .dmg / .app）
+npm run build:app -w @orbit/desktop
 ```
+
+也可直接从 [GitHub Releases](https://github.com/wakeupnotfound/orbit-mesh/releases) 下载对应平台的预编译桌面安装包。
+
+### 5. 构建纯静态版本（浏览器本地沙箱）
+
+```bash
+npm run build:qoder
+```
+
+构建生成的 `apps/web/dist` 为纯静态资源，可部署至静态托管站点直接访问。注意：如随后需要在本机启动 Node 服务端模式，请重新执行 `npm run build -w @orbit/web` 还原服务端模式前端资源。
 
 ---
 
-## 席位配置 (`orbit.config.json`)
+## 配置示例 (`orbit.config.json`)
 
-可基于仓库根目录的 [`orbit.config.example.json`](orbit.config.example.json) 创建本地 `orbit.config.json`（已默认被 `.gitignore` 忽略）。建议使用环境变量注入密钥，避免将真实 API Key 写入配置文件：
+仓库根目录的 [`orbit.config.example.json`](orbit.config.example.json) 提供了常见 ACP、DSH 与 PTY CLI 的参考配置。配置文件默认通过 `.gitignore` 忽略，建议密钥使用环境变量引用：
 
 ```json
 {
@@ -143,17 +135,24 @@ npm run desktop:build
     "claude-code": {
       "command": "npx",
       "args": ["-y", "@zed-industries/claude-code-acp"],
+      "transport": "acp",
       "env": {
         "CLAUDE_CONFIG_DIR": "./.claude-home",
-        "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}"
+        "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY:-}"
       }
     },
     "codex": {
       "command": "npx",
       "args": ["-y", "@zed-industries/codex-acp"],
+      "transport": "acp",
       "env": {
         "CODEX_HOME": "./.codex-home"
       }
+    },
+    "gemini": {
+      "command": "gemini",
+      "args": ["-p", "{prompt}"],
+      "transport": "pty"
     }
   },
   "seats": [
@@ -175,21 +174,26 @@ npm run desktop:build
   "dispatcher": {
     "globalConcurrency": 4,
     "maxQueuePerSeat": 8
+  },
+  "logging": {
+    "level": "info",
+    "maxFileBytes": 5242880,
+    "maxRotatedFiles": 3
   }
 }
 ```
 
 ---
 
-## 已知限制与边界 (Known Limitations)
+## 已知边界
 
-1. **宿主运行时依赖**：桌面端 Sidecar 采用单文件二进制编译，但外部 Agent 适配器仍依赖本地已安装的 Node.js 20+ 与对应的 Agent CLI 工具。
-2. **macOS 未签名提示**：v0.1.0 桌面端构建产物未附带 Apple 开发者签名。若首次打开遇到系统拦截提示，可在终端执行：
+1. **宿主环境要求**：桌面端已将服务端通过 Bun 编译为单文件二进制内置打包，但各类外部 Agent 适配器仍依赖本机安装的 Node.js 20+ 与对应的 CLI 程序。
+2. **macOS 未签名说明**：v0.2.0 桌面安装包暂未配置 Apple 开发者签名与公证。首次打开若被系统拦截，可在终端运行：
    ```bash
    xattr -d com.apple.quarantine /Applications/Orbit\ Mesh.app
    ```
-3. **单机环回架构**：当前版本专注于单机本地进程编排（默认绑定 `127.0.0.1`），跨机多节点远程 Relay 尚在后续演进规划中。
-4. **上下文指标上报**：席位上下文仪表依赖底层 Harness 是否上报 ACP `usage_update` 事件；对于未主动上报该事件的 Harness/版本，界面会以空态或占位符展示。
+3. **网络范围**：默认监听本机回环地址 `127.0.0.1`，面向本地开发与单机多 Agent 协作场景，不包含跨主机分布式节点调度。
+4. **上下文统计依赖**：成员上下文使用率条仅在底层 Harness 上报相关 usage 字段时显示精确数值，未上报的引擎以占位形式展示。
 
 ---
 

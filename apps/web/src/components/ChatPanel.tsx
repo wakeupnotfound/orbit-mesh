@@ -51,6 +51,8 @@ import { MarkdownView } from "./MarkdownView.js";
 import { selectActiveContextSummary } from "./contextTelemetry.js";
 import { HARNESS_CONFIG } from "./HarnessRail.js";
 import type { ToastItem } from "./FeedbackOverlay.js";
+import type { OrbitRuntimeMode } from "../a2ui/context.js";
+import { STUDYHACK_STARTER_SCENARIOS } from "../standalone/scenarios.js";
 
 const ATTACH_FILES_EVENT = "orbit:attach-files";
 
@@ -148,6 +150,8 @@ export interface ChatPanelProps {
     surfaceState: A2uiSurfaceState,
   ) => void;
   onNotify?: (toast: Omit<ToastItem, "id">) => void;
+  runtimeMode?: OrbitRuntimeMode;
+  hasByokConfigured?: boolean;
 }
 
 export interface ComposerBarProps {
@@ -163,6 +167,7 @@ export interface ComposerBarProps {
   onMessageSent?: () => void;
   onNotify?: (toast: Omit<ToastItem, "id">) => void;
   draftSeed?: { text: string; seq: number; append?: boolean } | null;
+  runtimeMode?: OrbitRuntimeMode;
 }
 
 interface MentionOption {
@@ -189,6 +194,7 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
   onMessageSent,
   onNotify,
   draftSeed,
+  runtimeMode,
 }) => {
   const [inputText, setInputText] = useState("");
   const [pendingAttachments, setPendingAttachments] = useState<Attachment[]>([]);
@@ -349,6 +355,21 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
       }
 
       try {
+        if (runtimeMode === "standalone") {
+          const isImage = file.type.startsWith("image/");
+          const localAtt: Attachment = {
+            id: `att_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            mime: file.type || "application/octet-stream",
+            size: file.size,
+            kind: isImage ? "image" : "file",
+            sha256: "browser-local",
+            url: isImage ? URL.createObjectURL(file) : undefined,
+          };
+          setPendingAttachments((prev) => [...prev, localAtt]);
+          continue;
+        }
+
         const formData = new FormData();
         formData.append("file", file);
 
@@ -424,12 +445,13 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
 
   return (
     <div
-      className="px-4 py-2.5 border-t shrink-0 z-10 relative"
+      className="px-4 md:px-6 pt-3 pb-2.5 border-t shrink-0 z-10 relative"
       style={{
         borderColor: "var(--a2-border)",
         background: "var(--a2-bg-alt)",
       }}
     >
+      <div className="max-w-4xl mx-auto w-full relative">
       {/* @ Mention Autocomplete Popover */}
       {mentionQuery && mentionOptions.length > 0 && (
         <div
@@ -623,49 +645,7 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
         </div>
       )}
 
-      {/* Routing Target Preview Bar */}
-      <div
-        data-testid="routing-preview-bar"
-        className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono"
-        style={{ color: "var(--a2-text-muted)" }}
-      >
-        <Icon icon={AtSign} size={11} className="text-[var(--a2-accent)] shrink-0" />
-        {parsedMentions.targets.length > 0 ? (
-          <>
-            <span>
-              {parsedMentions.targets.length > 1 ? "将并行发给：" : "将直连发给："}
-            </span>
-            {parsedMentions.targets.map((seat) => {
-              const name = getSeatDisplayName(seat, seat.seatId);
-              const isUnavailable = seat.disabled || seat.status === "offline";
-              return (
-                <span
-                  key={seat.seatId}
-                  className="px-2 py-0.2 rounded-full border text-[10px]"
-                  style={{
-                    background: isUnavailable
-                      ? "var(--a2-danger-soft)"
-                      : "var(--a2-accent-soft)",
-                    borderColor: isUnavailable ? "var(--a2-danger)" : "var(--a2-accent)",
-                    color: isUnavailable ? "var(--a2-danger)" : "var(--a2-accent)",
-                  }}
-                >
-                  @{name}
-                  {seat.disabled ? " (已禁止)" : seat.status === "offline" ? " (离线)" : ""}
-                </span>
-              );
-            })}
-          </>
-        ) : (
-          <span>
-            默认由 Leader (
-            {leadSeat ? getSeatDisplayName(leadSeat, leadSeat.seatId) : "未配置"}
-            ) 统筹调度 · 输入 @ 可直接点名成员（支持多人并行）
-          </span>
-        )}
-      </div>
-
-      <form onSubmit={handleSubmit} className="flex gap-2 items-end max-w-[96ch] mx-auto w-full">
+      <form onSubmit={handleSubmit} className="orbit-composer-box rounded-2xl p-2.5 space-y-2 w-full">
         <input
           type="file"
           ref={fileInputRef}
@@ -673,52 +653,6 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
           onChange={(e) => e.target.files && handleFileUpload(e.target.files)}
           className="hidden"
         />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={isUploading}
-          className="p-2.5 rounded-full border transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-          style={{
-            background: "var(--a2-surface)",
-            borderColor: "var(--a2-border-strong)",
-            color: "var(--a2-text-secondary)",
-          }}
-          title="添加附件或图片 (支持粘贴和拖拽)"
-        >
-          <Icon icon={Paperclip} size={15} />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            const el = inputRef.current;
-            const pos = el?.selectionStart ?? inputText.length;
-            const needsSpace = pos > 0 && !/\s$/.test(inputText.slice(0, pos));
-            const insert = `${needsSpace ? " " : ""}@`;
-            const nextVal = inputText.slice(0, pos) + insert + inputText.slice(pos);
-            setInputText(nextVal);
-            const nextPos = pos + insert.length;
-            setTimeout(() => {
-              if (inputRef.current) {
-                inputRef.current.focus();
-                try {
-                  inputRef.current.setSelectionRange(nextPos, nextPos);
-                } catch {}
-                detectMentionTrigger(nextVal, nextPos);
-              }
-            }, 0);
-          }}
-          className="p-2.5 rounded-full border transition-colors cursor-pointer shrink-0"
-          style={{
-            background: "var(--a2-surface)",
-            borderColor: "var(--a2-border-strong)",
-            color: "var(--a2-accent)",
-          }}
-          title="点名群成员 (@)"
-          aria-label="提及成员"
-        >
-          <Icon icon={AtSign} size={15} />
-        </button>
 
         <textarea
           ref={inputRef}
@@ -778,61 +712,151 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
             }
           }}
           onPaste={handlePaste}
-          placeholder="输入 @点名成员 或直接向 Leader 提问…（Enter 发送，Shift+Enter 换行）"
-          className="flex-1 rounded-2xl border px-4 py-2 text-[13px] leading-relaxed focus:outline-none transition-colors resize-none overflow-y-auto"
+          placeholder="输入研究问题或 @点名成员协同…（Enter 发送，Shift+Enter 换行）"
+          className="w-full bg-transparent px-1.5 py-1 text-[13px] leading-relaxed focus:outline-none resize-none overflow-y-auto"
           style={{
-            background: "var(--a2-surface)",
-            borderColor: "var(--a2-border-strong)",
             color: "var(--a2-text)",
-            minHeight: 40,
-            maxHeight: 132,
+            minHeight: 36,
+            maxHeight: 140,
           }}
         />
 
-        {isSubmitting && onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-2.5 text-xs font-medium font-mono rounded-full transition-colors flex items-center gap-1 shrink-0 cursor-pointer border"
-            style={{
-              background: "var(--a2-danger-soft)",
-              borderColor: "var(--a2-danger)",
-              color: "var(--a2-danger)",
-            }}
-            title="暂停全部正在处理的成员"
-          >
-            <Icon icon={Square} size={11} />
-            <span className="hidden sm:inline">暂停</span>
-          </button>
-        )}
+        <div className="flex items-center justify-between gap-2 pt-1 border-t" style={{ borderColor: "var(--a2-border)" }}>
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploading}
+              className="p-1.5 rounded-lg border transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              style={{
+                background: "var(--a2-surface-subtle)",
+                borderColor: "var(--a2-border)",
+                color: "var(--a2-text-secondary)",
+              }}
+              title="添加附件或图片 (支持粘贴和拖拽)"
+            >
+              <Icon icon={Paperclip} size={14} />
+            </button>
 
-        <button
-          type="submit"
-          data-testid="send-message-btn"
-          disabled={!inputText.trim() && pendingAttachments.length === 0}
-          className={
-            "px-4 py-2.5 text-xs font-semibold font-mono rounded-full transition-all flex items-center gap-1.5 shrink-0 border " +
-            (!inputText.trim() && pendingAttachments.length === 0
-              ? "cursor-not-allowed opacity-45"
-              : "cursor-pointer hover:brightness-110")
-          }
-          style={
-            !inputText.trim() && pendingAttachments.length === 0
-              ? {
-                  background: "var(--a2-surface-raised)",
-                  borderColor: "var(--a2-border)",
-                  color: "var(--a2-text-muted)",
-                }
-              : {
-                  background: "var(--a2-accent)",
-                  borderColor: "var(--a2-accent)",
-                  color: "var(--a2ui-color-on-primary)",
-                }
-          }
-        >
-          <Icon icon={Send} size={13} />
-          <span>{isUploading ? "上传中…" : "发送"}</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                const el = inputRef.current;
+                const pos = el?.selectionStart ?? inputText.length;
+                const needsSpace = pos > 0 && !/\s$/.test(inputText.slice(0, pos));
+                const insert = `${needsSpace ? " " : ""}@`;
+                const nextVal = inputText.slice(0, pos) + insert + inputText.slice(pos);
+                setInputText(nextVal);
+                const nextPos = pos + insert.length;
+                setTimeout(() => {
+                  if (inputRef.current) {
+                    inputRef.current.focus();
+                    try {
+                      inputRef.current.setSelectionRange(nextPos, nextPos);
+                    } catch {}
+                    detectMentionTrigger(nextVal, nextPos);
+                  }
+                }, 0);
+              }}
+              className="p-1.5 rounded-lg border transition-colors cursor-pointer shrink-0"
+              style={{
+                background: "var(--a2-surface-subtle)",
+                borderColor: "var(--a2-border)",
+                color: "var(--a2-accent)",
+              }}
+              title="点名群成员 (@)"
+              aria-label="提及成员"
+            >
+              <Icon icon={AtSign} size={14} />
+            </button>
+
+            {/* Routing Target Preview Bar */}
+            <div
+              data-testid="routing-preview-bar"
+              className="flex items-center gap-1.5 text-[10.5px] font-mono min-w-0 truncate pl-1"
+              style={{ color: "var(--a2-text-muted)" }}
+            >
+              {parsedMentions.targets.length > 0 ? (
+                <>
+                  <span className="shrink-0">
+                    {parsedMentions.targets.length > 1 ? "并行发给" : "直连"}
+                  </span>
+                  {parsedMentions.targets.map((seat) => {
+                    const name = getSeatDisplayName(seat, seat.seatId);
+                    const isUnavailable = seat.disabled || seat.status === "offline";
+                    return (
+                      <span
+                        key={seat.seatId}
+                        className="px-1.5 py-0.5 rounded-md border text-[10px] shrink-0"
+                        style={{
+                          background: isUnavailable
+                            ? "var(--a2-danger-soft)"
+                            : "var(--a2-accent-soft)",
+                          borderColor: isUnavailable ? "var(--a2-danger)" : "var(--a2-accent)",
+                          color: isUnavailable ? "var(--a2-danger)" : "var(--a2-accent)",
+                        }}
+                      >
+                        @{name}
+                        {seat.disabled ? " (已禁止)" : seat.status === "offline" ? " (离线)" : ""}
+                      </span>
+                    );
+                  })}
+                </>
+              ) : (
+                <span className="truncate">
+                  默认 Leader ({leadSeat ? getSeatDisplayName(leadSeat, leadSeat.seatId) : "未配置"}) 统筹
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isSubmitting && onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="px-2.5 py-1.5 text-[11px] font-medium font-mono rounded-xl transition-colors flex items-center gap-1 shrink-0 cursor-pointer border"
+                style={{
+                  background: "var(--a2-danger-soft)",
+                  borderColor: "var(--a2-danger)",
+                  color: "var(--a2-danger)",
+                }}
+                title="暂停全部正在处理的成员"
+              >
+                <Icon icon={Square} size={10} />
+                <span>暂停</span>
+              </button>
+            )}
+
+            <button
+              type="submit"
+              data-testid="send-message-btn"
+              disabled={!inputText.trim() && pendingAttachments.length === 0}
+              className={
+                "px-3.5 py-1.5 text-[11.5px] font-semibold font-mono rounded-xl transition-all flex items-center gap-1.5 shrink-0 border " +
+                (!inputText.trim() && pendingAttachments.length === 0
+                  ? "cursor-not-allowed opacity-45"
+                  : "cursor-pointer hover:brightness-110")
+              }
+              style={
+                !inputText.trim() && pendingAttachments.length === 0
+                  ? {
+                      background: "var(--a2-surface-raised)",
+                      borderColor: "var(--a2-border)",
+                      color: "var(--a2-text-muted)",
+                    }
+                  : {
+                      background: "var(--a2-accent)",
+                      borderColor: "var(--a2-accent)",
+                      color: "var(--a2ui-color-on-primary)",
+                    }
+              }
+            >
+              <Icon icon={Send} size={12} />
+              <span>{isUploading ? "上传中…" : "发送"}</span>
+            </button>
+          </div>
+        </div>
       </form>
 
       {(() => {
@@ -864,13 +888,12 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
           <div
             data-testid="session-telemetry-bar"
             title={tooltip}
-            className="mt-2 pt-1.5 border-t flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[10.5px] font-mono tabular-nums"
+            className="mt-2 pt-1.5 flex items-center justify-between gap-x-3 text-[10.5px] font-mono tabular-nums overflow-x-auto whitespace-nowrap"
             style={{
-              borderColor: "var(--a2-border)",
               color: "var(--a2-text-muted)",
             }}
           >
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <div className="flex items-center gap-x-3.5 shrink-0">
               <span className="inline-flex items-center gap-1.5" data-testid="telemetry-speed">
                 <Icon icon={Gauge} size={12} className="text-[var(--a2-accent)]" />
                 <span>速度</span>
@@ -954,13 +977,14 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
               </span>
             </div>
             {runCount > 0 && (
-              <span className="text-[10px]" style={{ color: "var(--a2-text-muted)" }}>
+              <span className="text-[10px] shrink-0" style={{ color: "var(--a2-text-muted)" }}>
                 {runCount} runs
               </span>
             )}
           </div>
         );
       })()}
+      </div>
     </div>
   );
 };
@@ -990,6 +1014,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   onRestoreDraft,
   onAgentSurfaceAction,
   onNotify,
+  runtimeMode,
+  hasByokConfigured,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [localDraftSeed, setLocalDraftSeed] = useState<{
@@ -1132,15 +1158,97 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         ref={scrollRef}
         data-testid="chat-scroll-container"
         onScroll={handleScroll}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 md:px-6 py-4 space-y-3.5"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 md:px-7 py-5"
       >
+        <div className="max-w-4xl mx-auto w-full h-full flex flex-col gap-4">
         {messages.length === 0 && !hasBusy ? (
           <div
-            className="h-full flex flex-col items-center justify-center gap-2 text-xs font-mono text-center px-4"
+            className="flex-1 flex flex-col items-center justify-center gap-6 text-xs font-mono text-center px-2 py-6"
             style={{ color: "var(--a2-text-muted)" }}
           >
-            <Icon icon={Sparkles} size={18} className="text-[var(--a2-accent)]" />
-            <span>欢迎来到 Orbit 群聊：直接提问将由 Leader 统筹，或输入 @点名指定成员干活</span>
+            <div className="flex flex-col items-center gap-2 max-w-xl">
+              <div
+                className="w-9 h-9 rounded-2xl border flex items-center justify-center"
+                style={{
+                  background: "var(--a2-accent-soft)",
+                  borderColor: "var(--a2-accent)",
+                  color: "var(--a2-accent)",
+                }}
+              >
+                <Icon icon={Sparkles} size={18} />
+              </div>
+              <div className="text-sm font-semibold" style={{ color: "var(--a2-text)" }}>
+                欢迎来到 Orbit 群聊：直接提问将由 Leader 统筹，或输入 @点名指定成员干活
+              </div>
+              {runtimeMode === "standalone" && (
+                <div className="text-[11px] leading-relaxed" style={{ color: "var(--a2-text-muted)" }}>
+                  {hasByokConfigured
+                    ? "已启用 BYOK 实时大模型模式（数据与密钥仅保存在当前浏览器）"
+                    : "免登录在线沙箱（单浏览器独立隔离）· 点击下方 StudyHack 场景即可一键体验多 Agent 协作"}
+                </div>
+              )}
+            </div>
+
+            {onSendMessage && (
+              <div
+                data-testid="studyhack-starter-grid"
+                className="grid grid-cols-1 md:grid-cols-3 gap-2.5 w-full max-w-3xl text-left"
+              >
+                {STUDYHACK_STARTER_SCENARIOS.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    data-testid={`starter-scenario-${sc.id}`}
+                    onClick={() => {
+                      const resolved = resolveSeatMentionsFromText(sc.prompt, seats);
+                      const targetIds = resolved.targets.map((s) => s.seatId);
+                      onSendMessage(
+                        sc.prompt,
+                        undefined,
+                        targetIds.length > 0 ? targetIds : undefined,
+                      );
+                    }}
+                    className="p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-2 group hover:border-[var(--a2-accent)]"
+                    style={{
+                      background: "var(--a2-surface)",
+                      borderColor: "var(--a2-border-strong)",
+                    }}
+                  >
+                    <div className="space-y-1.5">
+                      <span
+                        className="inline-block text-[10px] font-mono px-2 py-0.5 rounded-full border"
+                        style={{
+                          background: "var(--a2-accent-soft)",
+                          borderColor: "var(--a2-accent)",
+                          color: "var(--a2-accent)",
+                        }}
+                      >
+                        {sc.tag}
+                      </span>
+                      <div
+                        className="text-xs font-semibold leading-snug"
+                        style={{ color: "var(--a2-text)" }}
+                      >
+                        {sc.title}
+                      </div>
+                      <div
+                        className="text-[11px] leading-relaxed font-sans"
+                        style={{ color: "var(--a2-text-muted)" }}
+                      >
+                        {sc.description}
+                      </div>
+                    </div>
+                    <div
+                      className="text-[10.5px] font-mono flex items-center gap-1 pt-1"
+                      style={{ color: "var(--a2-accent)" }}
+                    >
+                      <span>一键发起协作</span>
+                      <Icon icon={ChevronRight} size={11} />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           messages.map((msg, idx) => (
@@ -1246,6 +1354,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             )}
           </div>
         )}
+        </div>
       </div>
 
       {showComposer && (
@@ -1261,6 +1370,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           onCancel={onCancel}
           onNotify={onNotify}
           draftSeed={localDraftSeed}
+          runtimeMode={runtimeMode}
           onMessageSent={() => {
             userScrolledUpRef.current = false;
           }}
@@ -1348,6 +1458,13 @@ const TOOL_NAME_MAP: Record<string, string> = {
   "mesh.status": "查询状态",
   "mesh.cancel": "取消任务",
   "mesh.render_ui": "渲染 A2UI 视图",
+  "literature.scan": "文献检索",
+  "workspace.run_benchmark": "运行基准评测",
+  "code.static_audit": "静态代码审计",
+  "rubric.verify_reproducibility": "复现规范核验",
+  "syllabus.extract_hotspots": "考点权重分析",
+  "study.design_experiment": "实验方案设计",
+  "study.analyze_concepts": "概念结构梳理",
 };
 
 function formatToolName(name: string): string {
@@ -1388,7 +1505,7 @@ function renderTextWithMentions(text: string): React.ReactNode {
       return (
         <span
           key={i}
-          className="inline-block px-1.5 py-0.2 rounded font-mono text-[12px] font-semibold"
+          className="inline-block px-1.5 py-0.5 rounded-md font-mono text-[12px] font-semibold"
           style={{
             background: "var(--a2-accent-soft)",
             color: "var(--a2-accent)",

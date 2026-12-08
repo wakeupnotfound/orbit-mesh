@@ -21,6 +21,7 @@
     "@orbit/a2ui": "*",
     "@orbit/adapter-acp": "*",
     "@orbit/adapter-dsh": "*",
+    "@orbit/adapter-pty": "*",
     "@orbit/adapter-sdk": "*",
     "@orbit/orchestrator": "*",
     "@orbit/projection": "*",

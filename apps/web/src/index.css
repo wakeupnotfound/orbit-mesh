@@ -11,40 +11,40 @@
 
     /* a2ui.org Dark Theme Surface & Ink Tokens */
     --a2-bg: #131314;
-    --a2-bg-alt: #1a1b1d;
-    --a2-surface: #1e1f20;
-    --a2-surface-raised: #282a2c;
-    --a2-surface-subtle: #18191b;
-    --a2-code-bg: #0e0e0f;
-    --a2-dot-grid: rgba(255, 255, 255, 0.05);
+    --a2-bg-alt: #16171a;
+    --a2-surface: #1b1c20;
+    --a2-surface-raised: #23252b;
+    --a2-surface-subtle: #151619;
+    --a2-code-bg: #0e0e10;
+    --a2-dot-grid: rgba(255, 255, 255, 0.045);
 
     --a2-text: #e8eaed;
     --a2-text-secondary: #9aa0a6;
     --a2-text-muted: #80868b;
 
-    --a2-border: rgba(255, 255, 255, 0.08);
-    --a2-border-strong: rgba(255, 255, 255, 0.14);
-    --a2-hover-bg: rgba(255, 255, 255, 0.06);
+    --a2-border: rgba(255, 255, 255, 0.07);
+    --a2-border-strong: rgba(255, 255, 255, 0.12);
+    --a2-hover-bg: rgba(255, 255, 255, 0.055);
 
     --a2-accent: #8ab4f8;
     --a2-accent-strong: #aecbfa;
-    --a2-accent-soft: rgba(138, 180, 248, 0.14);
+    --a2-accent-soft: rgba(138, 180, 248, 0.12);
     --a2-amber: #fdd663;
-    --a2-amber-soft: rgba(253, 214, 99, 0.14);
+    --a2-amber-soft: rgba(253, 214, 99, 0.12);
     --a2-emerald: #81c995;
-    --a2-emerald-soft: rgba(129, 201, 149, 0.14);
+    --a2-emerald-soft: rgba(129, 201, 149, 0.12);
     --a2-danger: #f28b82;
-    --a2-danger-soft: rgba(242, 139, 130, 0.14);
+    --a2-danger-soft: rgba(242, 139, 130, 0.12);
 
     --a2-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
     --a2-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
     --a2-shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.56);
 
     /* Group Chat Surface & Bubble Tokens (Dark) */
-    --a2-bubble-user: rgba(138, 180, 248, 0.14);
-    --a2-bubble-user-border: rgba(138, 180, 248, 0.36);
-    --a2-bubble-agent: #1e1f20;
-    --a2-bubble-subtle: #18191b;
+    --a2-bubble-user: rgba(138, 180, 248, 0.1);
+    --a2-bubble-user-border: rgba(138, 180, 248, 0.25);
+    --a2-bubble-agent: #1a1c20;
+    --a2-bubble-subtle: #151619;
   }
 
   [data-theme="light"],
@@ -122,6 +122,18 @@
 .a2-surface-raised {
   background: var(--a2-surface-raised);
   border: 1px solid var(--a2-border-strong);
+}
+
+.orbit-composer-box {
+  background: var(--a2-surface);
+  border: 1px solid var(--a2-border-strong);
+  box-shadow: var(--a2-shadow-sm);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.orbit-composer-box:focus-within {
+  border-color: var(--a2-accent);
+  box-shadow: 0 0 0 1px var(--a2-accent-soft), var(--a2-shadow-md);
 }
 
 /* Custom sleek scrollbars */
@@ -571,4 +583,24 @@
   .orbit-markdown-typing:empty::after {
     animation: none !important;
   }
+}
+
+/* Interactive panel split resize handles & drag-to-reorder highlight */
+.orbit-resize-handle:hover .orbit-resize-rail,
+.orbit-resize-handle[data-dragging="true"] .orbit-resize-rail {
+  background: var(--a2-accent) !important;
+}
+
+.orbit-resize-handle[aria-orientation="vertical"]:hover .orbit-resize-rail,
+.orbit-resize-handle[aria-orientation="vertical"][data-dragging="true"] .orbit-resize-rail {
+  width: 2px;
+}
+
+.orbit-resize-handle[aria-orientation="horizontal"]:hover .orbit-resize-rail,
+.orbit-resize-handle[aria-orientation="horizontal"][data-dragging="true"] .orbit-resize-rail {
+  height: 2px;
+}
+
+.orbit-panel-drop-target {
+  box-shadow: inset 0 0 0 2px var(--a2-accent);
 }

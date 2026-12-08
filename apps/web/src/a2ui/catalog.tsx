@@ -16,17 +16,21 @@ import {
 import {
   ChevronDown,
   CircleAlert,
+  FileDiff,
   Folder,
+  GitBranch,
   MessageSquareText,
   Moon,
   PanelLeft,
   PanelRight,
+  RotateCcw,
   Settings,
+  ShieldCheck,
   Sun,
   Users,
 } from "lucide-react";
 import { maskHomePath } from "@orbit/protocol";
-import { useOrbitWorkspace } from "./context.js";
+import { useOrbitWorkspace, type OrbitWorkspaceContextValue } from "./context.js";
 import { Icon } from "../components/Icon.js";
 import { SeatFleetSection, SessionRailSection } from "../components/HarnessRail.js";
 import { ChatPanel, ComposerBar } from "../components/ChatPanel.js";
@@ -34,6 +38,33 @@ import { ApprovalInbox } from "../components/ApprovalInbox.js";
 import { NewSessionModal } from "../components/NewSessionModal.js";
 import { SettingsDrawer } from "../components/SettingsDrawer.js";
 import { ConfirmDialog, ToastStack } from "../components/FeedbackOverlay.js";
+import { DevWorkbenchPanel } from "../components/DevWorkbenchPanel.js";
+import { SplitResizeHandle } from "../components/SplitResizeHandle.js";
+import {
+  DEFAULT_PANEL_LAYOUT,
+  getResizeSideForPanel,
+  isDefaultPanelOrder,
+  type WorkspacePanelId,
+} from "../components/panelLayout.js";
+
+function createPanelDragProps(
+  panelId: WorkspacePanelId,
+  ws: OrbitWorkspaceContextValue
+): React.HTMLAttributes<HTMLElement> {
+  return {
+    draggable: true,
+    onDragStart: (e: React.DragEvent<HTMLElement>) => {
+      try {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/orbit-panel", panelId);
+      } catch {}
+      ws.setDraggingPanelId?.(panelId);
+    },
+    onDragEnd: () => {
+      ws.setDraggingPanelId?.(null);
+    },
+  };
+}
 
 const OrbitShellImpl = createComponentImplementation(
   OrbitShellApi,
@@ -41,6 +72,224 @@ const OrbitShellImpl = createComponentImplementation(
     const ws = useOrbitWorkspace();
     const resolvedTheme =
       props.theme === "light" || props.theme === "dark" ? props.theme : ws.theme;
+    const layout = ws.panelLayout ?? DEFAULT_PANEL_LAYOUT;
+    const [dropTargetPanel, setDropTargetPanel] =
+      React.useState<WorkspacePanelId | null>(null);
+
+    const makeSlotDropProps = (
+      targetId: WorkspacePanelId
+    ): React.HTMLAttributes<HTMLElement> => ({
+      onDragOver: (e: React.DragEvent<HTMLElement>) => {
+        if (!ws.draggingPanelId || ws.draggingPanelId === targetId) return;
+        e.preventDefault();
+        try {
+          e.dataTransfer.dropEffect = "move";
+        } catch {}
+        if (dropTargetPanel !== targetId) {
+          setDropTargetPanel(targetId);
+        }
+      },
+      onDragLeave: (e: React.DragEvent<HTMLElement>) => {
+        if (
+          e.relatedTarget instanceof Node &&
+          e.currentTarget.contains(e.relatedTarget)
+        ) {
+          return;
+        }
+        if (dropTargetPanel === targetId) {
+          setDropTargetPanel(null);
+        }
+      },
+      onDrop: (e: React.DragEvent<HTMLElement>) => {
+        const dtSource = e.dataTransfer?.getData("text/orbit-panel") as
+          | WorkspacePanelId
+          | "";
+        const sourceId = (dtSource || ws.draggingPanelId) as WorkspacePanelId | null;
+        setDropTargetPanel(null);
+        ws.setDraggingPanelId?.(null);
+        if (!sourceId || sourceId === targetId) return;
+        e.preventDefault();
+        ws.onReorderPanels?.(sourceId, targetId);
+      },
+    });
+
+    const renderOrderedPanels = () =>
+      layout.order.map((panelId) => {
+        const isDropTarget =
+          Boolean(ws.draggingPanelId) &&
+          ws.draggingPanelId !== panelId &&
+          dropTargetPanel === panelId;
+
+        if (panelId === "sessions") {
+          if (!ws.showLeftPanel) return null;
+          const side = getResizeSideForPanel(layout.order, "sessions");
+          const handleEl = (
+            <SplitResizeHandle
+              orientation="vertical"
+              testId="resize-handle-sessions"
+              className="hidden md:flex"
+              onDelta={(dx) =>
+                ws.onResizePanel?.("sessions", side === "right" ? dx : -dx)
+              }
+              onReset={() => ws.onResetPanelSize?.("sessions")}
+              title="拖动调整「群聊会话」窗口宽度（双击还原默认）"
+            />
+          );
+          return (
+            <React.Fragment key="slot-sessions">
+              {side === "left" && handleEl}
+              <aside
+                data-testid="left-panel"
+                {...makeSlotDropProps("sessions")}
+                className={`w-full md:w-[var(--orbit-panel-w)] shrink-0 border-b md:border-b-0 flex flex-col max-h-[220px] md:max-h-none md:h-full overflow-hidden select-none transition-shadow ${
+                  isDropTarget ? "orbit-panel-drop-target" : ""
+                }`}
+                style={
+                  {
+                    "--orbit-panel-w": `${layout.widths.sessions}px`,
+                    borderColor: "var(--a2-border)",
+                    background: "var(--a2-bg-alt)",
+                  } as React.CSSProperties
+                }
+              >
+                {buildChild(props.sessionRail)}
+              </aside>
+              {side === "right" && handleEl}
+            </React.Fragment>
+          );
+        }
+
+        if (panelId === "chat") {
+          return (
+            <div
+              key="slot-chat"
+              data-testid="chat-stage"
+              {...makeSlotDropProps("chat")}
+              className={`flex-1 min-w-0 md:min-w-[280px] min-h-[420px] md:min-h-0 flex flex-col overflow-hidden relative transition-shadow ${
+                isDropTarget ? "orbit-panel-drop-target" : ""
+              }`}
+              style={{ background: "var(--a2-bg)" }}
+            >
+              {buildChild(props.chatStream)}
+              {buildChild(props.composer)}
+            </div>
+          );
+        }
+
+        if (panelId === "dev") {
+          if (!ws.showDevPanel) return null;
+          const side = getResizeSideForPanel(layout.order, "dev");
+          const handleEl = (
+            <SplitResizeHandle
+              orientation="vertical"
+              testId="resize-handle-dev"
+              className="hidden md:flex"
+              onDelta={(dx) =>
+                ws.onResizePanel?.("dev", side === "right" ? dx : -dx)
+              }
+              onReset={() => ws.onResetPanelSize?.("dev")}
+              title="拖动调整「开发者工作台 / 差异审查」宽度（双击还原默认）"
+            />
+          );
+          return (
+            <React.Fragment key="slot-dev">
+              {side === "left" && handleEl}
+              <aside
+                data-testid="dev-workbench-panel"
+                {...makeSlotDropProps("dev")}
+                className={`w-full md:w-[var(--orbit-panel-w)] shrink-0 border-t md:border-t-0 flex flex-col min-h-[360px] md:min-h-0 md:h-full overflow-hidden transition-shadow ${
+                  isDropTarget ? "orbit-panel-drop-target" : ""
+                }`}
+                style={
+                  {
+                    "--orbit-panel-w": `${layout.widths.dev}px`,
+                    borderColor: "var(--a2-border)",
+                    background: "var(--a2-bg-alt)",
+                  } as React.CSSProperties
+                }
+              >
+                <DevWorkbenchPanel
+                  token={ws.currentToken}
+                  currentSessionId={ws.currentSessionId}
+                  currentWorkspace={ws.currentWorkspace}
+                  runtimeMode={ws.runtimeMode}
+                  seats={ws.state.seats}
+                  activeTab={ws.devPanelTab ?? "diff"}
+                  onTabChange={(tab) => ws.setDevPanelTab?.(tab)}
+                  expanded={Boolean(ws.devPanelExpanded)}
+                  onToggleExpand={() =>
+                    ws.setDevPanelExpanded?.(!ws.devPanelExpanded)
+                  }
+                  onClose={() => ws.setShowDevPanel?.(false)}
+                  gitStatus={ws.gitStatus ?? null}
+                  onRefreshGitStatus={async () => {
+                    await ws.onRefreshGitStatus?.();
+                  }}
+                  onSendMessage={ws.onSendMessage}
+                  onInsertDraft={(text, append) =>
+                    ws.onInsertDraft?.(text, append)
+                  }
+                  onNotify={ws.notify}
+                  onRequestConfirm={ws.requestConfirm}
+                  headerDragProps={createPanelDragProps("dev", ws)}
+                  diffFilesHeight={layout.diffFilesHeight}
+                  onResizeDiffFiles={(delta) =>
+                    ws.onResizeInnerPanel?.("diffFilesHeight", delta)
+                  }
+                  onResetDiffFiles={() =>
+                    ws.onResetInnerPanelSize?.("diffFilesHeight")
+                  }
+                  fileTreeWidth={layout.fileTreeWidth}
+                  onResizeFileTree={(delta) =>
+                    ws.onResizeInnerPanel?.("fileTreeWidth", delta)
+                  }
+                  onResetFileTree={() =>
+                    ws.onResetInnerPanelSize?.("fileTreeWidth")
+                  }
+                />
+              </aside>
+              {side === "right" && handleEl}
+            </React.Fragment>
+          );
+        }
+
+        if (!ws.showRightPanel) return null;
+        const side = getResizeSideForPanel(layout.order, "members");
+        const handleEl = (
+          <SplitResizeHandle
+            orientation="vertical"
+            testId="resize-handle-members"
+            className="hidden md:flex"
+            onDelta={(dx) =>
+              ws.onResizePanel?.("members", side === "right" ? dx : -dx)
+            }
+            onReset={() => ws.onResetPanelSize?.("members")}
+            title="拖动调整「群成员」窗口宽度（双击还原默认）"
+          />
+        );
+        return (
+          <React.Fragment key="slot-members">
+            {side === "left" && handleEl}
+            <aside
+              data-testid="right-panel"
+              {...makeSlotDropProps("members")}
+              className={`w-full md:w-[var(--orbit-panel-w)] shrink-0 border-t md:border-t-0 flex flex-col max-h-[260px] md:max-h-none md:h-full overflow-hidden select-none transition-shadow ${
+                isDropTarget ? "orbit-panel-drop-target" : ""
+              }`}
+              style={
+                {
+                  "--orbit-panel-w": `${layout.widths.members}px`,
+                  borderColor: "var(--a2-border)",
+                  background: "var(--a2-bg-alt)",
+                } as React.CSSProperties
+              }
+            >
+              {buildChild(props.memberRail)}
+            </aside>
+            {side === "right" && handleEl}
+          </React.Fragment>
+        );
+      });
 
     return (
       <div
@@ -83,40 +332,7 @@ const OrbitShellImpl = createComponentImplementation(
         )}
 
         <main className="flex-1 min-h-0 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden relative z-10">
-          {ws.showLeftPanel && (
-            <aside
-              data-testid="left-panel"
-              className="w-full md:w-[248px] shrink-0 border-b md:border-b-0 md:border-r flex flex-col max-h-[220px] md:max-h-none md:h-full overflow-hidden select-none"
-              style={{
-                borderColor: "var(--a2-border)",
-                background: "var(--a2-bg-alt)",
-              }}
-            >
-              {buildChild(props.sessionRail)}
-            </aside>
-          )}
-
-          <div
-            data-testid="chat-stage"
-            className="flex-1 min-w-0 min-h-[420px] md:min-h-0 flex flex-col overflow-hidden relative"
-            style={{ background: "var(--a2-bg)" }}
-          >
-            {buildChild(props.chatStream)}
-            {buildChild(props.composer)}
-          </div>
-
-          {ws.showRightPanel && (
-            <aside
-              data-testid="right-panel"
-              className="w-full md:w-[276px] lg:w-[292px] shrink-0 border-t md:border-t-0 md:border-l flex flex-col max-h-[260px] md:max-h-none md:h-full overflow-hidden select-none"
-              style={{
-                borderColor: "var(--a2-border)",
-                background: "var(--a2-bg-alt)",
-              }}
-            >
-              {buildChild(props.memberRail)}
-            </aside>
-          )}
+          {renderOrderedPanels()}
 
           {props.approvalModal ? buildChild(props.approvalModal) : null}
           {props.newSessionModal ? buildChild(props.newSessionModal) : null}
@@ -207,12 +423,92 @@ const OrbitAppBarImpl = createComponentImplementation(
             </span>
             <Icon icon={ChevronDown} size={10} />
           </button>
+
+          {(() => {
+            const changedCount = ws.gitStatus?.files.length ?? 0;
+            const branchName = ws.gitStatus?.isGitRepo ? ws.gitStatus.branch : "";
+            return (
+              <button
+                type="button"
+                data-testid="toggle-dev-panel-pill"
+                onClick={() => {
+                  if (ws.showDevPanel) {
+                    ws.setShowDevPanel?.(false);
+                  } else {
+                    ws.setDevPanelTab?.("diff");
+                    ws.setShowDevPanel?.(true);
+                  }
+                }}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 ${
+                  isTauri ? "py-0.5" : "py-1"
+                } rounded-full border text-[11px] font-mono cursor-pointer transition-colors max-w-[190px] shrink-0`}
+                style={{
+                  background: ws.showDevPanel
+                    ? "var(--a2-accent-soft)"
+                    : "var(--a2-surface)",
+                  borderColor: ws.showDevPanel
+                    ? "var(--a2-accent)"
+                    : changedCount > 0
+                      ? "var(--a2-amber)"
+                      : "var(--a2-border-strong)",
+                  color: ws.showDevPanel
+                    ? "var(--a2-accent)"
+                    : "var(--a2-text-secondary)",
+                }}
+                title="打开开发者工作台（Git Diff 审查 / 文件浏览 / 命令运行 · ⇧⌘D）"
+              >
+                <Icon
+                  icon={branchName ? GitBranch : FileDiff}
+                  size={11}
+                  className="text-[var(--a2-accent)] shrink-0"
+                />
+                <span className="truncate">{branchName || "工作台"}</span>
+                {changedCount > 0 && (
+                  <span
+                    className="px-1.5 rounded-full text-[10px] font-semibold tabular-nums shrink-0"
+                    style={{
+                      background: "var(--a2-amber-soft)",
+                      color: "var(--a2-amber)",
+                    }}
+                  >
+                    {changedCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
         </div>
 
         {/* Draggable gap in desktop titlebar */}
         <div data-tauri-drag-region className="flex-1 h-full min-w-4" />
 
         <div className={`flex items-center gap-2 shrink-0 ${isTauri ? "h-[20px]" : ""}`}>
+          {ws.runtimeMode === "standalone" && (
+            <button
+              type="button"
+              data-testid="standalone-mode-badge"
+              onClick={() => ws.openSettings(null)}
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono cursor-pointer transition-colors"
+              style={{
+                background: ws.hasByokConfigured
+                  ? "var(--a2-emerald-soft)"
+                  : "var(--a2-accent-soft)",
+                borderColor: ws.hasByokConfigured
+                  ? "rgba(129, 201, 149, 0.38)"
+                  : "rgba(138, 180, 248, 0.35)",
+                color: ws.hasByokConfigured
+                  ? "var(--a2-emerald)"
+                  : "var(--a2-accent)",
+              }}
+              title="免登录单浏览器隔离运行中；点击可配置自有 API Key 开启真实大模型"
+            >
+              <Icon icon={ShieldCheck} size={11} />
+              <span>
+                {ws.hasByokConfigured ? "BYOK 实时模型 · 浏览器隔离" : "在线沙箱 · 浏览器隔离"}
+              </span>
+            </button>
+          )}
+
           <div
             className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono tabular-nums"
             style={{
@@ -249,6 +545,35 @@ const OrbitAppBarImpl = createComponentImplementation(
 
           <button
             type="button"
+            data-testid="toggle-dev-panel"
+            onClick={() => ws.setShowDevPanel?.(!ws.showDevPanel)}
+            className={`${
+              isTauri ? "p-1" : "p-1.5"
+            } relative rounded-full border transition-colors cursor-pointer inline-flex items-center justify-center`}
+            style={{
+              background: ws.showDevPanel
+                ? "var(--a2-accent-soft)"
+                : "var(--a2-surface)",
+              borderColor: ws.showDevPanel
+                ? "var(--a2-accent)"
+                : "var(--a2-border-strong)",
+              color: ws.showDevPanel
+                ? "var(--a2-accent)"
+                : "var(--a2-text-muted)",
+            }}
+            title="开发者工作台 · 差异审查 / 文件 / 命令 (⇧⌘D)"
+          >
+            <Icon icon={FileDiff} size={14} />
+            {(ws.gitStatus?.files.length ?? 0) > 0 && (
+              <span
+                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full"
+                style={{ background: "var(--a2-amber)" }}
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
             data-testid="toggle-right-panel"
             onClick={() => ws.setShowRightPanel(!ws.showRightPanel)}
             className={`${
@@ -263,6 +588,25 @@ const OrbitAppBarImpl = createComponentImplementation(
           >
             <Icon icon={PanelRight} size={14} />
           </button>
+
+          {ws.panelLayout && !isDefaultPanelOrder(ws.panelLayout.order) && (
+            <button
+              type="button"
+              data-testid="reset-panel-layout"
+              onClick={() => ws.onResetPanelLayout?.()}
+              className={`${
+                isTauri ? "p-1" : "p-1.5"
+              } rounded-full border transition-colors cursor-pointer inline-flex items-center justify-center`}
+              style={{
+                background: "var(--a2-surface)",
+                borderColor: "var(--a2-border-strong)",
+                color: "var(--a2-accent)",
+              }}
+              title="还原窗口顺序与默认宽度"
+            >
+              <Icon icon={RotateCcw} size={13} />
+            </button>
+          )}
 
           <button
             type="button"
@@ -315,6 +659,7 @@ const OrbitSessionRailImpl = createComponentImplementation(
         onRenameSession={ws.onRenameSession}
         onArchiveSession={ws.onArchiveSession}
         onRequestConfirm={ws.requestConfirm}
+        headerDragProps={createPanelDragProps("sessions", ws)}
       />
     );
   },
@@ -339,6 +684,7 @@ const OrbitMemberRailImpl = createComponentImplementation(
         onOpenSettings={(harness) => ws.openSettings(harness || null)}
         onNotify={ws.notify}
         onRequestConfirm={ws.requestConfirm}
+        headerDragProps={createPanelDragProps("members", ws)}
       />
     );
   },
@@ -378,6 +724,8 @@ const OrbitChatStreamImpl = createComponentImplementation(
         onRestoreDraft={ws.onRestoreDraft}
         onAgentSurfaceAction={ws.onAgentSurfaceAction}
         onNotify={ws.notify}
+        runtimeMode={ws.runtimeMode}
+        hasByokConfigured={ws.hasByokConfigured}
       />
     );
   },
@@ -400,6 +748,7 @@ const OrbitComposerImpl = createComponentImplementation(
         onCancel={ws.onCancel}
         onNotify={ws.notify}
         draftSeed={ws.composerDraft}
+        runtimeMode={ws.runtimeMode}
       />
     );
   },
@@ -437,6 +786,8 @@ const OrbitNewSessionModalImpl = createComponentImplementation(
         currentWorkspace={ws.currentWorkspace}
         onCreated={ws.onSessionCreated}
         token={ws.currentToken || undefined}
+        runtimeMode={ws.runtimeMode}
+        standaloneEngine={ws.standaloneEngine}
       />
     );
   },
@@ -459,6 +810,9 @@ const OrbitSettingsDrawerImpl = createComponentImplementation(
         onHarnessesUpdated={() => void ws.onRefreshHarnesses?.()}
         onNotify={ws.notify}
         onRequestConfirm={ws.requestConfirm}
+        runtimeMode={ws.runtimeMode}
+        standaloneEngine={ws.standaloneEngine}
+        onResetStandaloneDemo={ws.onResetStandaloneDemo}
       />
     );
   },

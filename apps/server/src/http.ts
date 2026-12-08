@@ -10,14 +10,48 @@ import type {
   TaskRecord,
   TaskRouter,
 } from "@orbit/orchestrator";
-import { redactSensitiveText, type ServerFrame } from "@orbit/protocol";
+import {
+  getHarnessMeta,
+  HARNESS_CATALOG,
+  redactSensitiveText,
+  type ServerFrame,
+} from "@orbit/protocol";
 import type { StoreState } from "@orbit/projection";
 import type { OrbitConfig } from "./config.js";
 import type { SessionStore } from "./session-store.js";
 import type { AttachmentStore } from "./attachment-store.js";
 import { toSeatView } from "./views.js";
 import { HarnessVersionService, KNOWN_HARNESSES } from "./version.js";
+import {
+  createAdapterForHarness,
+  resolveDefaultHarnessConfig,
+} from "./harness-factory.js";
 import type { GroupContextTracker } from "./group-chat.js";
+import {
+  commitGitChanges,
+  discardGitPaths,
+  getGitFileDiff,
+  getGitLog,
+  getGitStatus,
+  stageGitPaths,
+  WorkspacePathError,
+} from "./workspace-git.js";
+import { listWorkspaceFiles, readWorkspaceFile } from "./workspace-files.js";
+import { detectWorkspaceScripts, execWorkspaceCommand } from "./workspace-runner.js";
+import {
+  createGitWorktree,
+  listGitWorktrees,
+  mergeGitWorktree,
+  removeGitWorktree,
+  resolveValidatedWorktreePath,
+  WorktreeConflictError,
+} from "./workspace-worktree.js";
+import {
+  getCliPresetStatuses,
+  PtyCommandNotFoundError,
+  type PtySessionManager,
+} from "./workspace-pty.js";
+import type { LogLevel, OrbitLogger } from "./logger.js";
 
 export interface HttpContext {
   registry: SeatRegistry;
@@ -35,6 +69,9 @@ export interface HttpContext {
   emitAuthoritativeFrame?: (frame: ServerFrame, sessionId?: string) => void;
   compactSessionNotes?: Map<string, string>;
   groupContext?: GroupContextTracker;
+  ptyManager?: PtySessionManager;
+  seatWorktrees?: Map<string, string>;
+  orbitLogger?: OrbitLogger;
   getSecrets?: () => string[];
 }
 
@@ -52,26 +89,16 @@ const HARNESS_ENV_KEYS: Record<
     baseUrl: string;
     modelKeys?: string[];
   }
-> = {
-  "claude-code": {
-    apiKey: "ANTHROPIC_API_KEY",
-    baseUrl: "ANTHROPIC_BASE_URL",
-    modelKeys: [
-      "ANTHROPIC_MODEL",
-      "ANTHROPIC_DEFAULT_MODEL",
-      "ANTHROPIC_SMALL_FAST_MODEL",
-      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    ],
-  },
-  dsh: {
-    apiKey: "DEEPSEEK_API_KEY",
-    baseUrl: "DEEPSEEK_BASE_URL",
-  },
-  codex: {
-    apiKey: "OPENAI_API_KEY",
-    baseUrl: "OPENAI_BASE_URL",
-  },
-};
+> = Object.fromEntries(
+  HARNESS_CATALOG.map((entry) => [
+    entry.id,
+    {
+      apiKey: entry.envKeys.apiKey,
+      baseUrl: entry.envKeys.baseUrl,
+      ...(entry.envKeys.modelKeys ? { modelKeys: entry.envKeys.modelKeys } : {}),
+    },
+  ])
+);
 
 function patchHarnessEnv(
   env: Record<string, string | undefined>,
@@ -122,23 +149,25 @@ function readConfiguredHarnessCredentials(
 ): { apiKey: string; baseUrl: string; model: string } {
   const hConfig = ctx.config.harnesses[harness];
   const env = hConfig?.env || {};
-  let rawKey = "";
-  let rawBase = "";
-  let model = hConfig?.model || "";
+  const meta = getHarnessMeta(harness);
+  const keys = HARNESS_ENV_KEYS[harness] ?? { apiKey: "API_KEY", baseUrl: "BASE_URL" };
 
-  if (harness === "claude-code") {
-    rawKey = env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || "";
-    rawBase = env.ANTHROPIC_BASE_URL || process.env.ANTHROPIC_BASE_URL || "";
-    model = hConfig?.model || env.ANTHROPIC_MODEL || "";
-  } else if (harness === "dsh") {
-    rawKey = env.DEEPSEEK_API_KEY || process.env.DEEPSEEK_API_KEY || "";
-    rawBase = env.DEEPSEEK_BASE_URL || process.env.DEEPSEEK_BASE_URL || "";
-  } else if (harness === "codex") {
-    rawKey = env.OPENAI_API_KEY || env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY || "";
-    rawBase = env.OPENAI_BASE_URL || process.env.OPENAI_BASE_URL || "";
-  } else {
-    rawKey = env.API_KEY || "";
-    rawBase = env.BASE_URL || "";
+  let rawKey = env[keys.apiKey] || process.env[keys.apiKey] || "";
+  if (!rawKey && meta?.envKeys.extraApiKeys) {
+    for (const extraKey of meta.envKeys.extraApiKeys) {
+      rawKey = env[extraKey] || process.env[extraKey] || "";
+      if (rawKey) break;
+    }
+  }
+  const rawBase = env[keys.baseUrl] || process.env[keys.baseUrl] || "";
+  let model = hConfig?.model || "";
+  if (!model && keys.modelKeys) {
+    for (const mk of keys.modelKeys) {
+      if (env[mk]) {
+        model = env[mk]!;
+        break;
+      }
+    }
   }
 
   return {
@@ -182,8 +211,9 @@ function resolveModelEndpointAuth(
     "Content-Type": "application/json",
   };
   let testUrl = "";
+  const apiStyle = getHarnessMeta(body.harness)?.apiStyle ?? "openai";
 
-  if (body.harness === "claude-code") {
+  if (apiStyle === "anthropic") {
     const cleanBase = (resolvedBaseUrl || "https://api.anthropic.com").replace(/\/+$/, "");
     testUrl = cleanBase.includes("/v1") ? `${cleanBase}/models` : `${cleanBase}/v1/models`;
     if (resolvedKey) {
@@ -191,7 +221,13 @@ function resolveModelEndpointAuth(
       headers["Authorization"] = `Bearer ${resolvedKey}`;
     }
     headers["anthropic-version"] = "2023-06-01";
-  } else if (body.harness === "dsh") {
+  } else if (apiStyle === "gemini") {
+    const cleanBase = (resolvedBaseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
+    testUrl = cleanBase.includes("/models") ? cleanBase : `${cleanBase}/models`;
+    if (resolvedKey) {
+      headers["x-goog-api-key"] = resolvedKey;
+    }
+  } else if (apiStyle === "deepseek") {
     const cleanBase = (resolvedBaseUrl || "https://api.deepseek.com").replace(/\/+$/, "");
     testUrl = cleanBase.includes("/models") ? cleanBase : `${cleanBase}/models`;
     if (resolvedKey) {
@@ -502,10 +538,19 @@ export function setupHttpRoutes(
     };
   });
 
-  // 4.1 POST /api/harnesses/refresh (authenticated, forces fresh version probe)
+  // 4.1 POST /api/harnesses/refresh (authenticated, forces fresh version probe & hot-registers newly installed CLIs)
   server.post("/api/harnesses/refresh", async (req, reply) => {
     if (!verifyToken(req, reply)) return;
     const views = await versionService.getHarnessViews(ctx.config, ctx.registry, true);
+    for (const v of views) {
+      if (v.status === "ok" && !ctx.config.harnesses[v.id]?.disabled && !ctx.registry.getAdapter(v.id)) {
+        const cfg = ctx.config.harnesses[v.id] ?? resolveDefaultHarnessConfig(v.id);
+        const adapter = createAdapterForHarness(v.id, cfg, { secrets: ctx.getSecrets?.() });
+        ctx.registry.registerAdapter(v.id, adapter);
+        adapter.onEvent((event) => ctx.bus.emit(event));
+        ctx.availableHarnesses?.add(v.id);
+      }
+    }
     return {
       harnesses: views,
     };
@@ -553,11 +598,18 @@ export function setupHttpRoutes(
         return;
       }
 
-      harnessCfg = {
-        command: knownMeta?.defaultVersionCommand[0] || harnessId,
-        args: [],
-      };
+      harnessCfg = resolveDefaultHarnessConfig(harnessId);
       ctx.config.harnesses[harnessId] = harnessCfg;
+    }
+
+    if (!nextDisabled && !ctx.registry.getAdapter(harnessId)) {
+      const hotAdapter = createAdapterForHarness(harnessId, harnessCfg, {
+        resolvedEnv: harnessCfg.env,
+        secrets: ctx.getSecrets?.(),
+      });
+      ctx.registry.registerAdapter(harnessId, hotAdapter);
+      hotAdapter.onEvent((event) => ctx.bus.emit(event));
+      ctx.availableHarnesses?.add(harnessId);
     }
 
     mutateConfigFiles(resolveWritableConfigPaths(ctx.configPath), (json) => {
@@ -600,6 +652,8 @@ export function setupHttpRoutes(
       return {
         id: meta.id,
         name: meta.name,
+        category: meta.category,
+        transport: view?.transport ?? meta.transport,
         model,
         // Never leak raw secret keys to browser state; pass safe masked preview only.
         apiKey: "",
@@ -673,7 +727,15 @@ export function setupHttpRoutes(
 
     mutateConfigFiles(resolveWritableConfigPaths(ctx.configPath), (json) => {
       if (!json.harnesses) json.harnesses = {};
-      if (!json.harnesses[body.harness]) json.harnesses[body.harness] = { command: body.harness, args: [] };
+      if (!json.harnesses[body.harness]) {
+        const def = resolveDefaultHarnessConfig(body.harness);
+        json.harnesses[body.harness] = {
+          command: def.command,
+          args: def.args,
+          ...(def.versionCommand ? { versionCommand: def.versionCommand } : {}),
+          ...(def.transport ? { transport: def.transport } : {}),
+        };
+      }
 
       const targetH = json.harnesses[body.harness];
       if (cleanModel !== undefined) {
@@ -709,7 +771,7 @@ export function setupHttpRoutes(
     );
 
     if (!ctx.config.harnesses[body.harness]) {
-      ctx.config.harnesses[body.harness] = { command: body.harness, args: [] } as any;
+      ctx.config.harnesses[body.harness] = resolveDefaultHarnessConfig(body.harness);
     }
     const h = ctx.config.harnesses[body.harness]!;
     if (cleanModel !== undefined) h.model = cleanModel;
@@ -720,6 +782,18 @@ export function setupHttpRoutes(
       { cleanKey, cleanBase, cleanModel },
       envPatchOpts
     );
+
+    if (!ctx.registry.getAdapter(body.harness) && isInstalled) {
+      const hotAdapter = createAdapterForHarness(body.harness, h, {
+        resolvedEnv: h.env,
+        secrets: ctx.getSecrets?.(),
+      });
+      ctx.registry.registerAdapter(body.harness, hotAdapter);
+      hotAdapter.onEvent((event) => ctx.bus.emit(event));
+      if (!h.disabled) {
+        ctx.availableHarnesses?.add(body.harness);
+      }
+    }
     if (typeof body.disabled === "boolean") {
       await applyHarnessDisabledState(ctx, versionService, body.harness, body.disabled);
     } else {
@@ -847,46 +921,9 @@ export function setupHttpRoutes(
     };
   });
 
-  const PRESET_MODELS: Record<string, string[]> = {
-    "claude-code": [
-      "claude-sonnet-5-5",
-      "claude-opus-5-5",
-      "claude-3-7-sonnet-20250219",
-      "claude-3-5-sonnet-20241022",
-      "claude-3-5-haiku-20241022",
-      "claude-3-opus-20240229",
-    ],
-    "dsh": [
-      "deepseek-chat",
-      "deepseek-reasoner",
-    ],
-    "codex": [
-      "gemini-3.8-flash",
-      "gemini-2.0-flash",
-      "gemini-1.5-pro",
-      "gpt-4o",
-      "gpt-4o-mini",
-      "o3-mini",
-      "o1",
-    ],
-    "opencode": [
-      "auto",
-      "claude-3-5-sonnet",
-      "gpt-4o",
-      "deepseek-chat",
-    ],
-    "openclaw": [
-      "auto",
-      "claude-3-5-sonnet",
-      "gpt-4o",
-    ],
-    "hermes": [
-      "auto",
-      "claude-3-5-sonnet",
-      "gpt-4o",
-      "deepseek-chat",
-    ],
-  };
+  const PRESET_MODELS: Record<string, string[]> = Object.fromEntries(
+    HARNESS_CATALOG.map((entry) => [entry.id, [...entry.recommendedModels]])
+  );
 
   const extractModelsFromJson = (json: any): string[] => {
     if (!json) return [];
@@ -1421,14 +1458,36 @@ export function setupHttpRoutes(
       return;
     }
 
-    const adapter = ctx.registry.getAdapter(body.harness);
+    let adapter = ctx.registry.getAdapter(body.harness);
+    if (!adapter) {
+      // Attempt runtime hot-registration if this is a known installed CLI harness
+      const knownMeta = getHarnessMeta(body.harness);
+      if (knownMeta) {
+        const views = await versionService.getHarnessViews(ctx.config, ctx.registry, false);
+        const view = views.find((v) => v.id === body.harness);
+        const cfg = ctx.config.harnesses[body.harness] ?? resolveDefaultHarnessConfig(body.harness);
+        if (view?.status === "ok" || Boolean(ctx.config.harnesses[body.harness])) {
+          if (!ctx.config.harnesses[body.harness]) {
+            ctx.config.harnesses[body.harness] = cfg;
+          }
+          adapter = createAdapterForHarness(body.harness, cfg, {
+            resolvedEnv: cfg.env,
+            secrets: ctx.getSecrets?.(),
+          });
+          ctx.registry.registerAdapter(body.harness, adapter);
+          adapter.onEvent((event) => ctx.bus.emit(event));
+          ctx.availableHarnesses?.add(body.harness);
+        }
+      }
+    }
+
     if (!adapter) {
       // F6-P0-1: Do not leak internal "adapter" vocabulary; tell the user what to do next.
       const available = Array.from(ctx.availableHarnesses || []);
       const configuredCount = Object.keys(ctx.config.harnesses).length;
       const hint = configuredCount === 0
-        ? "当前服务未配置任何 harness。请在 orbit.config.json 的 harnesses 里添加后重启服务。"
-        : `该 harness 未在当前服务中启用。可用: ${available.length > 0 ? available.join(", ") : "(无，配置的 harness 均探测失败)"}。请在 orbit.config.json 中添加后重启服务。`;
+        ? "当前服务未配置任何 harness。请在「CLI 版本状态」安装任意支持的工具或配置 orbit.config.json。"
+        : `该 harness 未在当前服务中启用。可用: ${available.length > 0 ? available.join(", ") : "(无，配置的 harness 均探测失败)"}。请先在本地安装对应 CLI 或在 orbit.config.json 中配置。`;
       reply.status(400).send({
         error: `Harness "${body.harness}" 未在当前服务配置中`,
         available,
@@ -1651,6 +1710,7 @@ export function setupHttpRoutes(
     }
 
     ctx.groupContext?.resetSeat(decodedId);
+    ctx.seatWorktrees?.delete(decodedId);
     ctx.registry.removeSeat(decodedId);
 
     ctx.config.seats = ctx.config.seats.filter((s) => s.seatId !== decodedId);
@@ -1665,6 +1725,724 @@ export function setupHttpRoutes(
     );
 
     reply.send({ ok: true, deleted: decodedId });
+  });
+
+  // Developer Workbench APIs (Git Diff Review, Worktrees, File Explorer, PTY Terminal, Quick Runner)
+  const resolveWorkspaceFromRequest = (sessionId?: string): string | null => {
+    const targetSession = sessionId
+      ? ctx.sessionStore.get(sessionId)
+      : ctx.sessionStore.getActive();
+    const rawWorkspace = targetSession?.workspace;
+    if (!rawWorkspace) return null;
+    const resolved = path.resolve(rawWorkspace);
+    if (!existsSync(resolved)) return null;
+    try {
+      if (!fs.statSync(resolved).isDirectory()) return null;
+    } catch {
+      return null;
+    }
+    return resolved;
+  };
+
+  const resolveEffectiveWorkspace = async (
+    sessionId?: string,
+    worktree?: string
+  ): Promise<string | null> => {
+    const baseWs = resolveWorkspaceFromRequest(sessionId);
+    if (!baseWs) return null;
+    if (!worktree || !worktree.trim()) return baseWs;
+    return await resolveValidatedWorktreePath(baseWs, worktree);
+  };
+
+  const handleWorkspaceRouteError = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof WorktreeConflictError) {
+      reply.status(409).send({ error: err.message, conflicts: err.conflicts });
+      return;
+    }
+    if (err instanceof WorkspacePathError) {
+      reply.status(err.statusCode).send({ error: err.message });
+      return;
+    }
+    const msg = err instanceof Error ? err.message : "Workspace operation failed";
+    reply.status(500).send({ error: msg });
+  };
+
+  server.get("/api/workspace/git/status", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const query = req.query as { session?: string; worktree?: string };
+    try {
+      const ws = await resolveEffectiveWorkspace(query?.session, query?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      return await getGitStatus(ws);
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.get("/api/workspace/git/diff", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const query = req.query as {
+      session?: string;
+      worktree?: string;
+      path?: string;
+      scope?: string;
+    };
+    if (!query?.path) {
+      reply.status(400).send({ error: "Missing path query parameter" });
+      return;
+    }
+    const scope =
+      query.scope === "unstaged" || query.scope === "staged" || query.scope === "all"
+        ? query.scope
+        : "all";
+    try {
+      const ws = await resolveEffectiveWorkspace(query?.session, query?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      return await getGitFileDiff(ws, query.path, scope);
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.post("/api/workspace/git/stage", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const body = req.body as {
+      sessionId?: string;
+      worktree?: string;
+      paths?: string[];
+      action?: string;
+    };
+    const action = body?.action === "unstage" ? "unstage" : body?.action === "stage" ? "stage" : null;
+    if (!action || !Array.isArray(body?.paths) || body.paths.length === 0) {
+      reply.status(400).send({ error: "paths[] and action ('stage' | 'unstage') are required" });
+      return;
+    }
+    try {
+      const ws = await resolveEffectiveWorkspace(body?.sessionId, body?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      const res = await stageGitPaths(ws, body.paths, action);
+      ctx.orbitLogger?.info("workspace", `Git ${action} (${body.paths.length} paths)`, {
+        source: "git",
+        sessionId: body?.sessionId,
+        meta: { action, count: body.paths.length },
+      });
+      return res;
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.post("/api/workspace/git/discard", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const body = req.body as {
+      sessionId?: string;
+      worktree?: string;
+      paths?: string[];
+      includeUntracked?: boolean;
+    };
+    if (!Array.isArray(body?.paths) || body.paths.length === 0) {
+      reply.status(400).send({ error: "paths[] is required" });
+      return;
+    }
+    try {
+      const ws = await resolveEffectiveWorkspace(body?.sessionId, body?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      const res = await discardGitPaths(ws, body.paths, Boolean(body.includeUntracked));
+      ctx.orbitLogger?.warn("workspace", `Git discard (${body.paths.length} paths)`, {
+        source: "git",
+        sessionId: body?.sessionId,
+        meta: { count: body.paths.length, includeUntracked: Boolean(body.includeUntracked) },
+      });
+      return res;
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.post("/api/workspace/git/commit", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const body = req.body as {
+      sessionId?: string;
+      worktree?: string;
+      message?: string;
+      stageAll?: boolean;
+    };
+    if (!body?.message || typeof body.message !== "string" || !body.message.trim()) {
+      reply.status(400).send({ error: "Commit message is required" });
+      return;
+    }
+    try {
+      const ws = await resolveEffectiveWorkspace(body?.sessionId, body?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      const res = await commitGitChanges(ws, body.message, Boolean(body.stageAll));
+      ctx.orbitLogger?.info("workspace", `Git commit: ${body.message.trim().slice(0, 80)}`, {
+        source: "git",
+        sessionId: body?.sessionId,
+        meta: { stageAll: Boolean(body.stageAll) },
+      });
+      return res;
+    } catch (err) {
+      if (err instanceof WorkspacePathError) {
+        reply.status(err.statusCode).send({ error: err.message });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : "git commit failed";
+      reply.status(400).send({ error: msg });
+    }
+  });
+
+  server.get("/api/workspace/git/log", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const query = req.query as { session?: string; worktree?: string; limit?: string };
+    const limit = query?.limit ? Number.parseInt(query.limit, 10) : 20;
+    try {
+      const ws = await resolveEffectiveWorkspace(query?.session, query?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      return { commits: await getGitLog(ws, limit) };
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  // ---- Git Worktree Isolation Routes ----
+  server.get("/api/workspace/worktrees", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const query = req.query as { session?: string };
+    const ws = resolveWorkspaceFromRequest(query?.session);
+    if (!ws) {
+      reply.status(404).send({ error: "Session workspace not found" });
+      return;
+    }
+    try {
+      return await listGitWorktrees(ws, ctx.seatWorktrees);
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.post("/api/workspace/worktrees", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const body = req.body as {
+      sessionId?: string;
+      branch?: string;
+      baseRef?: string;
+      name?: string;
+      bindSeatId?: string;
+    };
+    const ws = resolveWorkspaceFromRequest(body?.sessionId);
+    if (!ws) {
+      reply.status(404).send({ error: "Session workspace not found" });
+      return;
+    }
+    if (!body?.branch || typeof body.branch !== "string") {
+      reply.status(400).send({ error: "branch is required" });
+      return;
+    }
+
+    if (body.bindSeatId) {
+      const seat = ctx.registry.get(body.bindSeatId);
+      if (!seat) {
+        reply.status(404).send({ error: `Seat "${body.bindSeatId}" not found` });
+        return;
+      }
+      if (seat.status === "working" || seat.status === "waiting") {
+        reply.status(409).send({ error: "该席位正在执行任务，请暂停后再绑定 Worktree" });
+        return;
+      }
+    }
+
+    try {
+      const created = await createGitWorktree(ws, {
+        branch: body.branch,
+        baseRef: body.baseRef,
+        name: body.name,
+      });
+
+      if (body.bindSeatId) {
+        await ctx.registry.resetSeat(body.bindSeatId, { cwd: created.path });
+        ctx.groupContext?.resetSeat(body.bindSeatId);
+        ctx.seatWorktrees?.set(body.bindSeatId, created.path);
+        created.seatId = body.bindSeatId;
+      }
+
+      ctx.orbitLogger?.info("workspace", `Worktree created (${body.branch})`, {
+        source: body.bindSeatId || "worktree",
+        sessionId: body?.sessionId,
+        meta: { branch: body.branch, path: created.path },
+      });
+      reply.status(201).send({ ok: true, worktree: created });
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.post("/api/workspace/worktrees/bind", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const body = req.body as {
+      sessionId?: string;
+      seatId?: string;
+      worktreePath?: string | null;
+    };
+    const ws = resolveWorkspaceFromRequest(body?.sessionId);
+    if (!ws) {
+      reply.status(404).send({ error: "Session workspace not found" });
+      return;
+    }
+    if (!body?.seatId) {
+      reply.status(400).send({ error: "seatId is required" });
+      return;
+    }
+    const seat = ctx.registry.get(body.seatId);
+    if (!seat) {
+      reply.status(404).send({ error: `Seat "${body.seatId}" not found` });
+      return;
+    }
+    if (seat.status === "working" || seat.status === "waiting") {
+      reply.status(409).send({ error: "该席位正在执行任务，请暂停后再切换 Worktree" });
+      return;
+    }
+
+    try {
+      if (body.worktreePath && body.worktreePath.trim()) {
+        const validated = await resolveValidatedWorktreePath(ws, body.worktreePath);
+        await ctx.registry.resetSeat(body.seatId, { cwd: validated });
+        ctx.groupContext?.resetSeat(body.seatId);
+        ctx.seatWorktrees?.set(body.seatId, validated);
+        return { ok: true, seatId: body.seatId, worktreePath: validated };
+      }
+      await ctx.registry.resetSeat(body.seatId, { cwd: ws });
+      ctx.groupContext?.resetSeat(body.seatId);
+      ctx.seatWorktrees?.delete(body.seatId);
+      return { ok: true, seatId: body.seatId, worktreePath: null };
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.post("/api/workspace/worktrees/merge", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const body = req.body as {
+      sessionId?: string;
+      worktreePath?: string;
+      strategy?: "merge" | "squash";
+      commitMessage?: string;
+      cleanup?: boolean;
+    };
+    const ws = resolveWorkspaceFromRequest(body?.sessionId);
+    if (!ws) {
+      reply.status(404).send({ error: "Session workspace not found" });
+      return;
+    }
+    if (!body?.worktreePath) {
+      reply.status(400).send({ error: "worktreePath is required" });
+      return;
+    }
+
+    const targetCanonical = path.resolve(body.worktreePath);
+    if (body.cleanup && ctx.seatWorktrees) {
+      for (const [seatId, boundPath] of ctx.seatWorktrees.entries()) {
+        if (path.resolve(boundPath) === targetCanonical || fs.realpathSync(boundPath) === (() => { try { return fs.realpathSync(targetCanonical); } catch { return targetCanonical; } })()) {
+          const seat = ctx.registry.get(seatId);
+          if (seat && (seat.status === "working" || seat.status === "waiting")) {
+            reply.status(409).send({ error: `席位 "${seatId}" 正在该 Worktree 中运行，无法清理` });
+            return;
+          }
+        }
+      }
+    }
+
+    try {
+      if (body.cleanup && ctx.seatWorktrees) {
+        const targetReal = (() => { try { return fs.realpathSync(targetCanonical); } catch { return targetCanonical; } })();
+        for (const [seatId, boundPath] of Array.from(ctx.seatWorktrees.entries())) {
+          const boundReal = (() => { try { return fs.realpathSync(boundPath); } catch { return boundPath; } })();
+          if (boundReal === targetReal) {
+            await ctx.registry.resetSeat(seatId, { cwd: ws }).catch(() => {});
+            ctx.seatWorktrees.delete(seatId);
+          }
+        }
+      }
+      const res = await mergeGitWorktree(ws, body.worktreePath, {
+        strategy: body.strategy,
+        commitMessage: body.commitMessage,
+        cleanup: Boolean(body.cleanup),
+      });
+      ctx.orbitLogger?.info("workspace", `Worktree merged (${res.sourceBranch} -> ${res.targetBranch})`, {
+        source: "worktree",
+        sessionId: body?.sessionId,
+        meta: { strategy: body.strategy || "merge", cleanup: Boolean(body.cleanup) },
+      });
+      return res;
+    } catch (err) {
+      if (err instanceof WorktreeConflictError) {
+        ctx.orbitLogger?.warn("workspace", `Worktree merge conflict: ${err.conflicts.join(", ")}`, {
+          source: "worktree",
+          sessionId: body?.sessionId,
+        });
+      }
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.delete("/api/workspace/worktrees", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const body = (req.body || {}) as {
+      sessionId?: string;
+      worktreePath?: string;
+      force?: boolean;
+      deleteBranch?: boolean;
+    };
+    const query = req.query as { session?: string; worktreePath?: string };
+    const ws = resolveWorkspaceFromRequest(body.sessionId || query?.session);
+    if (!ws) {
+      reply.status(404).send({ error: "Session workspace not found" });
+      return;
+    }
+    const wtPath = body.worktreePath || query?.worktreePath;
+    if (!wtPath) {
+      reply.status(400).send({ error: "worktreePath is required" });
+      return;
+    }
+
+    const targetReal = (() => { try { return fs.realpathSync(path.resolve(wtPath)); } catch { return path.resolve(wtPath); } })();
+    if (ctx.seatWorktrees) {
+      for (const [seatId, boundPath] of ctx.seatWorktrees.entries()) {
+        const boundReal = (() => { try { return fs.realpathSync(boundPath); } catch { return boundPath; } })();
+        if (boundReal === targetReal) {
+          const seat = ctx.registry.get(seatId);
+          if (seat && (seat.status === "working" || seat.status === "waiting")) {
+            reply.status(409).send({ error: `席位 "${seatId}" 正在该 Worktree 中执行任务，无法删除` });
+            return;
+          }
+        }
+      }
+      for (const [seatId, boundPath] of Array.from(ctx.seatWorktrees.entries())) {
+        const boundReal = (() => { try { return fs.realpathSync(boundPath); } catch { return boundPath; } })();
+        if (boundReal === targetReal) {
+          await ctx.registry.resetSeat(seatId, { cwd: ws }).catch(() => {});
+          ctx.seatWorktrees.delete(seatId);
+        }
+      }
+    }
+
+    try {
+      const res = await removeGitWorktree(ws, wtPath, {
+        force: Boolean(body.force),
+        deleteBranch: Boolean(body.deleteBranch),
+      });
+      ctx.orbitLogger?.info("workspace", `Worktree removed`, {
+        source: "worktree",
+        sessionId: body.sessionId || query?.session,
+        meta: { force: Boolean(body.force), deleteBranch: Boolean(body.deleteBranch) },
+      });
+      return res;
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  // ---- Interactive PTY Terminal Routes ----
+  server.get("/api/workspace/pty/sessions", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    return {
+      sessions: ctx.ptyManager ? ctx.ptyManager.listSessions(ctx.registry) : [],
+      cliPresets: getCliPresetStatuses(),
+    };
+  });
+
+  server.post("/api/workspace/pty/sessions", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    if (!ctx.ptyManager) {
+      reply.status(503).send({ error: "PTY session manager not initialized" });
+      return;
+    }
+    const body = (req.body || {}) as {
+      sessionId?: string;
+      worktree?: string;
+      command?: string;
+      args?: string[];
+      title?: string;
+      cols?: number;
+      rows?: number;
+      initialInput?: string;
+    };
+    try {
+      const ws = await resolveEffectiveWorkspace(body.sessionId, body.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      const created = ctx.ptyManager.createSession({
+        cwd: ws,
+        command: body.command,
+        args: body.args,
+        title: body.title,
+        cols: body.cols,
+        rows: body.rows,
+        initialInput: body.initialInput,
+      });
+      reply.status(201).send({ ok: true, session: created });
+    } catch (err) {
+      if (err instanceof PtyCommandNotFoundError) {
+        reply.status(400).send({
+          error: err.message,
+          code: err.code,
+          command: err.command,
+          ...(err.harnessId ? { harnessId: err.harnessId } : {}),
+          ...(err.installCommand ? { installCommand: err.installCommand } : {}),
+        });
+        return;
+      }
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.delete("/api/workspace/pty/sessions/:id", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const { id } = req.params as { id: string };
+    const decoded = decodeURIComponent(id);
+    if (!ctx.ptyManager || !ctx.ptyManager.closeSession(decoded)) {
+      reply.status(404).send({ error: "PTY session not found" });
+      return;
+    }
+    return { ok: true, closed: decoded };
+  });
+
+  server.get("/api/workspace/files/tree", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const query = req.query as { session?: string; worktree?: string; dir?: string; q?: string };
+    try {
+      const ws = await resolveEffectiveWorkspace(query?.session, query?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      return listWorkspaceFiles(ws, query?.dir || "", query?.q || "");
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.get("/api/workspace/files/read", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const query = req.query as { session?: string; worktree?: string; path?: string };
+    if (!query?.path) {
+      reply.status(400).send({ error: "Missing path query parameter" });
+      return;
+    }
+    try {
+      const ws = await resolveEffectiveWorkspace(query?.session, query?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      return readWorkspaceFile(ws, query.path);
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.get("/api/workspace/scripts", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const query = req.query as { session?: string; worktree?: string };
+    try {
+      const ws = await resolveEffectiveWorkspace(query?.session, query?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      return { scripts: detectWorkspaceScripts(ws) };
+    } catch (err) {
+      handleWorkspaceRouteError(reply, err);
+    }
+  });
+
+  server.post("/api/workspace/exec", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    const body = req.body as {
+      sessionId?: string;
+      worktree?: string;
+      command?: string;
+      timeoutMs?: number;
+    };
+    if (!body?.command || typeof body.command !== "string" || !body.command.trim()) {
+      reply.status(400).send({ error: "Command is required" });
+      return;
+    }
+    try {
+      const ws = await resolveEffectiveWorkspace(body?.sessionId, body?.worktree);
+      if (!ws) {
+        reply.status(404).send({ error: "Session workspace not found" });
+        return;
+      }
+      const res = await execWorkspaceCommand(ws, body.command, {
+        timeoutMs: body.timeoutMs,
+        secrets: ctx.getSecrets?.(),
+      });
+      ctx.orbitLogger?.log(
+        res.ok ? "info" : "warn",
+        "workspace",
+        `Exec: ${body.command.trim().slice(0, 100)} (exit=${res.exitCode ?? "?"}, ${res.durationMs}ms)`,
+        {
+          source: "runner",
+          sessionId: body?.sessionId,
+          meta: { ok: res.ok, exitCode: res.exitCode, durationMs: res.durationMs },
+        }
+      );
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Command execution failed";
+      const code = err instanceof WorkspacePathError ? err.statusCode : 400;
+      reply.status(code).send({ error: msg });
+    }
+  });
+
+  // ---- Structured System Logs Routes ----
+  const parseLogLevel = (val?: string): LogLevel | undefined => {
+    if (val === "debug" || val === "info" || val === "warn" || val === "error") {
+      return val;
+    }
+    return undefined;
+  };
+
+  server.get("/api/logs", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    if (!ctx.orbitLogger) {
+      reply.status(503).send({ error: "Logger not initialized" });
+      return;
+    }
+    const q = (req.query || {}) as {
+      level?: string;
+      minLevel?: string;
+      category?: string;
+      search?: string;
+      sinceId?: string;
+      limit?: string;
+      sessionId?: string;
+    };
+    const sinceNum = q.sinceId !== undefined ? Number.parseInt(q.sinceId, 10) : undefined;
+    const limitNum = q.limit !== undefined ? Number.parseInt(q.limit, 10) : undefined;
+    return ctx.orbitLogger.query({
+      level: parseLogLevel(q.level),
+      minLevel: parseLogLevel(q.minLevel),
+      category: q.category || undefined,
+      search: q.search || undefined,
+      sinceId: sinceNum !== undefined && !Number.isNaN(sinceNum) ? sinceNum : undefined,
+      limit: limitNum !== undefined && !Number.isNaN(limitNum) ? limitNum : undefined,
+      sessionId: q.sessionId || undefined,
+    });
+  });
+
+  server.post("/api/logs/clear", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    if (!ctx.orbitLogger) {
+      reply.status(503).send({ error: "Logger not initialized" });
+      return;
+    }
+    ctx.orbitLogger.clear();
+    return { ok: true, stats: ctx.orbitLogger.getStats() };
+  });
+
+  server.get("/api/logs/export", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    if (!ctx.orbitLogger) {
+      reply.status(503).send({ error: "Logger not initialized" });
+      return;
+    }
+    const q = (req.query || {}) as {
+      format?: string;
+      level?: string;
+      minLevel?: string;
+      category?: string;
+      search?: string;
+      sessionId?: string;
+    };
+    const filterOpts = {
+      level: parseLogLevel(q.level),
+      minLevel: parseLogLevel(q.minLevel),
+      category: q.category || undefined,
+      search: q.search || undefined,
+      sessionId: q.sessionId || undefined,
+    };
+    if (q.format === "jsonl") {
+      reply
+        .header("Content-Type", "application/x-ndjson; charset=utf-8")
+        .header("Content-Disposition", 'attachment; filename="orbit-logs.jsonl"');
+      return ctx.orbitLogger.exportJsonl(filterOpts);
+    }
+    reply
+      .header("Content-Type", "text/plain; charset=utf-8")
+      .header("Content-Disposition", 'attachment; filename="orbit-logs.log"');
+    return ctx.orbitLogger.exportText(filterOpts);
+  });
+
+  server.patch("/api/logs/level", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    if (!ctx.orbitLogger) {
+      reply.status(503).send({ error: "Logger not initialized" });
+      return;
+    }
+    const body = (req.body || {}) as { level?: string };
+    const nextLevel = parseLogLevel(body.level);
+    if (!nextLevel) {
+      reply.status(400).send({ error: "Invalid log level (expected debug, info, warn, or error)" });
+      return;
+    }
+    ctx.orbitLogger.setMinLevel(nextLevel);
+    ctx.orbitLogger.info("system", `Runtime log level updated to ${nextLevel}`, {
+      source: "api",
+    });
+    return { ok: true, minLevel: nextLevel };
+  });
+
+  server.post("/api/logs/client", async (req, reply) => {
+    if (!verifyToken(req, reply)) return;
+    if (!ctx.orbitLogger) {
+      reply.status(503).send({ error: "Logger not initialized" });
+      return;
+    }
+    const body = (req.body || {}) as {
+      level?: string;
+      category?: string;
+      message?: string;
+      source?: string;
+      sessionId?: string;
+      meta?: Record<string, unknown>;
+    };
+    const rawMsg = typeof body.message === "string" ? body.message.trim() : "";
+    if (!rawMsg) {
+      reply.status(400).send({ error: "Log message is required" });
+      return;
+    }
+    const level = parseLogLevel(body.level) ?? "info";
+    const category =
+      typeof body.category === "string" && body.category.trim()
+        ? body.category.trim().slice(0, 32)
+        : "client";
+    const entry = ctx.orbitLogger.log(level, category, rawMsg.slice(0, 2000), {
+      source: typeof body.source === "string" ? body.source.slice(0, 64) : "web",
+      sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
+      meta: body.meta && typeof body.meta === "object" && !Array.isArray(body.meta) ? body.meta : undefined,
+    });
+    reply.status(201).send({ ok: true, entry });
   });
 
   // Fallback for single-page app

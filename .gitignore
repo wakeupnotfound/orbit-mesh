@@ -24,3 +24,6 @@ apps/desktop/src-tauri/target/
 
 # RSI memory locks
 .rsi/**/.dsh-ops-update-*.lock
+
+# Qoder deploy metadata
+*.qoder.site

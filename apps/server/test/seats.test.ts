@@ -8,6 +8,7 @@ import { FakeAdapter } from "@orbit/adapter-sdk";
 import { TaskEnvelopeSchema } from "@orbit/protocol";
 import type { TaskRecord } from "@orbit/orchestrator";
 import { bootServer } from "../src/boot.js";
+import { KNOWN_HARNESSES } from "../src/version.js";
 import { toSeatView } from "../src/views.js";
 
 describe("Seat and Role Management API (P1-1)", () => {
@@ -158,7 +159,7 @@ describe("Seat and Role Management API (P1-1)", () => {
     expect(hRes.status).toBe(200);
     const hData: any = await hRes.json();
     expect(Array.isArray(hData.harnesses)).toBe(true);
-    expect(hData.harnesses.length).toBe(6);
+    expect(hData.harnesses.length).toBe(KNOWN_HARNESSES.length);
     const dshView = hData.harnesses.find((h: any) => h.id === "dsh");
     expect(dshView).toBeDefined();
 
@@ -807,7 +808,7 @@ describe("Seat and Role Management API (P1-1)", () => {
         body: JSON.stringify({ disabled: true }),
       });
       expect(disableClaudeRes.status).toBe(200);
-      expect(instance.config.harnesses["claude-code"]?.command).toBe("claude");
+      expect(instance.config.harnesses["claude-code"]?.command).toBe("npx");
       expect(instance.config.harnesses["claude-code"]?.disabled).toBe(true);
 
       // PATCH /api/harnesses/codex re-enables codex and matching seats, unblocking POST /api/seats

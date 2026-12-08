@@ -7,34 +7,22 @@
   "harnesses": {
     "claude-code": {
       "command": "npx",
-      "args": [
-        "-y",
-        "@zed-industries/claude-code-acp"
-      ],
-      "versionCommand": [
-        "claude",
-        "--version"
-      ],
+      "args": ["-y", "@zed-industries/claude-code-acp"],
+      "versionCommand": ["claude", "--version"],
       "model": "claude-sonnet-5-5",
+      "transport": "acp",
       "env": {
         "CLAUDE_CONFIG_DIR": "./.claude-home",
-        "ANTHROPIC_BASE_URL": "${ANTHROPIC_BASE_URL:-http://127.0.0.1:8045}",
-        "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}",
-        "ANTHROPIC_MODEL": "claude-sonnet-5-5",
-        "ANTHROPIC_DEFAULT_MODEL": "claude-sonnet-5-5"
+        "ANTHROPIC_BASE_URL": "${ANTHROPIC_BASE_URL:-https://api.anthropic.com}",
+        "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY:-}"
       }
     },
     "codex": {
       "command": "npx",
-      "args": [
-        "-y",
-        "@zed-industries/codex-acp"
-      ],
-      "versionCommand": [
-        "codex",
-        "--version"
-      ],
+      "args": ["-y", "@zed-industries/codex-acp"],
+      "versionCommand": ["codex", "--version"],
       "model": "gemini-3.8-flash",
+      "transport": "acp",
       "env": {
         "CODEX_HOME": "./.codex-home"
       }
@@ -43,6 +31,7 @@
       "command": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
       "args": [],
       "model": "deepseek-chat",
+      "transport": "dsh",
       "versionCommand": [
         "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
         "--version"
@@ -51,21 +40,56 @@
         "DSH_HOME": "./.dsh-home"
       }
     },
+    "gemini": {
+      "command": "gemini",
+      "args": ["-p", "{prompt}"],
+      "versionCommand": ["gemini", "--version"],
+      "model": "gemini-2.5-pro",
+      "transport": "pty"
+    },
+    "qwen-code": {
+      "command": "qwen",
+      "args": ["-p", "{prompt}"],
+      "versionCommand": ["qwen", "--version"],
+      "model": "qwen3-coder-plus",
+      "transport": "pty"
+    },
+    "kimi": {
+      "command": "kimi",
+      "args": ["--print", "-p", "{prompt}"],
+      "versionCommand": ["kimi", "--version"],
+      "model": "kimi-k2",
+      "transport": "pty"
+    },
     "opencode": {
       "command": "opencode",
-      "args": [],
-      "versionCommand": [
-        "opencode",
-        "--version"
-      ]
+      "args": ["run", "{prompt}"],
+      "versionCommand": ["opencode", "--version"],
+      "transport": "pty"
     },
-    "openclaw": {
-      "command": "openclaw",
-      "args": [],
-      "versionCommand": [
-        "openclaw",
-        "--version"
-      ]
+    "aider": {
+      "command": "aider",
+      "args": ["--yes-always", "--no-auto-commits", "--message", "{prompt}"],
+      "versionCommand": ["aider", "--version"],
+      "transport": "pty"
+    },
+    "cursor": {
+      "command": "cursor-agent",
+      "args": ["--print", "{prompt}"],
+      "versionCommand": ["cursor-agent", "--version"],
+      "transport": "pty"
+    },
+    "copilot": {
+      "command": "copilot",
+      "args": ["-p", "{prompt}"],
+      "versionCommand": ["copilot", "--version"],
+      "transport": "pty"
+    },
+    "pty": {
+      "command": "/bin/sh",
+      "args": ["-lc", "{prompt}"],
+      "transport": "pty",
+      "ptyMode": "one-shot"
     }
   },
   "seats": [

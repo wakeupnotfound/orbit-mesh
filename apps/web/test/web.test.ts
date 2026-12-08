@@ -27,10 +27,39 @@ import {
   selectActiveContextSummary,
 } from "../src/components/contextTelemetry.js";
 import type { OrbitWorkspaceContextValue } from "../src/a2ui/context.js";
-import { SeatFleetSection } from "../src/components/HarnessRail.js";
+import { SeatFleetSection, HARNESS_CONFIG } from "../src/components/HarnessRail.js";
+import { HarnessBadge } from "../src/components/Icon.js";
+import { HARNESS_CATALOG } from "@orbit/protocol";
 import { SettingsDrawer } from "../src/components/SettingsDrawer.js";
 import { ChatPanel } from "../src/components/ChatPanel.js";
 import { ConfirmDialog, ToastStack } from "../src/components/FeedbackOverlay.js";
+import { DevWorkbenchPanel } from "../src/components/DevWorkbenchPanel.js";
+import {
+  filterLogEntries,
+  formatLogsForAgent,
+  LogsViewerPanel,
+} from "../src/components/LogsViewerPanel.js";
+import {
+  InteractiveTerminalView,
+  parseAnsiToLines,
+  stripAnsiClient,
+  tokenizeCommandLine,
+} from "../src/components/InteractiveTerminalView.js";
+import {
+  clampInnerSize,
+  clampPanelWidth,
+  DEFAULT_PANEL_ORDER,
+  getResizeSideForPanel,
+  reorderPanels,
+} from "../src/components/panelLayout.js";
+import {
+  buildSplitDiffRows,
+  formatCommandFailureForAgent,
+  formatFileReferenceForAgent,
+  formatReviewCommentsForAgent,
+  STANDALONE_DEMO_GIT_STATUS,
+  STANDALONE_DEMO_LOGS,
+} from "../src/components/devWorkbenchTypes.js";
 import { A2UI_ICON_MAP, resolveA2uiLucideIcon } from "../src/a2ui/iconMap.js";
 
 describe("Orbit Mesh Group Chat Web Contracts", () => {
@@ -711,5 +740,247 @@ describe("Orbit Mesh Group Chat Web Contracts", () => {
     expect(resolveA2uiLucideIcon("info")).toBeDefined();
     expect(resolveA2uiLucideIcon("refresh")).toBeDefined();
     expect(resolveA2uiLucideIcon("calendarToday")).toBeDefined();
+  });
+
+  it("formats diff review comments, file references, command failures, split diff rows, and renders DevWorkbenchPanel across tabs", () => {
+    const rows = buildSplitDiffRows({
+      header: "@@ -1,3 +1,4 @@",
+      oldStart: 1,
+      oldLines: 3,
+      newStart: 1,
+      newLines: 4,
+      lines: [
+        { type: "context", content: "const x = 1;", oldLine: 1, newLine: 1 },
+        { type: "del", content: "const y = 2;", oldLine: 2, newLine: null },
+        { type: "add", content: "const y = 3;", oldLine: null, newLine: 2 },
+        { type: "add", content: "const z = 4;", oldLine: null, newLine: 3 },
+      ],
+    });
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.left?.content).toBe("const x = 1;");
+    expect(rows[1]!.left?.type).toBe("del");
+    expect(rows[1]!.right?.type).toBe("add");
+    expect(rows[2]!.left).toBeNull();
+    expect(rows[2]!.right?.content).toBe("const z = 4;");
+
+    const reviewPrompt = formatReviewCommentsForAgent(
+      [
+        {
+          id: "c1",
+          path: "src/app.ts",
+          line: 14,
+          side: "new",
+          lineContent: "return null;",
+          comment: "请改为抛出显式错误",
+          createdAt: 1,
+        },
+      ],
+      "@codex-worker",
+    );
+    expect(reviewPrompt).toContain("@codex-worker");
+    expect(reviewPrompt).toContain("src/app.ts:L14");
+    expect(reviewPrompt).toContain("请改为抛出显式错误");
+
+    const fileRef = formatFileReferenceForAgent("src/app.ts", 20, 12, "const ok = true;");
+    expect(fileRef).toContain("`src/app.ts:L12-L20`");
+    expect(fileRef).toContain("const ok = true;");
+
+    const failPrompt = formatCommandFailureForAgent(
+      {
+        ok: false,
+        command: "npm test",
+        exitCode: 1,
+        signal: null,
+        timedOut: false,
+        durationMs: 210,
+        stdout: "",
+        stderr: "TypeError: boom",
+        truncated: false,
+      },
+      "@claude-lead",
+    );
+    expect(failPrompt).toContain("@claude-lead");
+    expect(failPrompt).toContain("npm test");
+    expect(failPrompt).toContain("TypeError: boom");
+
+    const baseProps = {
+      token: "",
+      currentSessionId: "sess_demo",
+      currentWorkspace: "~/studyhack-baseline",
+      runtimeMode: "standalone" as const,
+      seats: {},
+      expanded: false,
+      onToggleExpand: () => {},
+      onClose: () => {},
+      gitStatus: STANDALONE_DEMO_GIT_STATUS,
+      onRefreshGitStatus: async () => {},
+      onSendMessage: () => {},
+      onInsertDraft: () => {},
+      onNotify: () => {},
+      onRequestConfirm: async () => false,
+    };
+
+    const diffHtml = renderToStaticMarkup(
+      React.createElement(DevWorkbenchPanel, {
+        ...baseProps,
+        activeTab: "diff",
+        onTabChange: () => {},
+      }),
+    );
+    expect(diffHtml).toContain('data-testid="dev-workbench"');
+    expect(diffHtml).toContain('data-testid="resize-handle-diff-files"');
+    expect(diffHtml).toContain("src/rag/verifier.ts");
+    expect(diffHtml).toContain("feat/rag-citation-guard");
+
+    const filesHtml = renderToStaticMarkup(
+      React.createElement(DevWorkbenchPanel, {
+        ...baseProps,
+        activeTab: "files",
+        onTabChange: () => {},
+      }),
+    );
+    expect(filesHtml).toContain("搜索工作区文件路径");
+    expect(filesHtml).toContain('data-testid="resize-handle-file-tree"');
+
+    const runHtml = renderToStaticMarkup(
+      React.createElement(DevWorkbenchPanel, {
+        ...baseProps,
+        activeTab: "run",
+        onTabChange: () => {},
+      }),
+    );
+    expect(runHtml).toContain("输入要在当前工作区运行的命令");
+
+    const worktreesHtml = renderToStaticMarkup(
+      React.createElement(DevWorkbenchPanel, {
+        ...baseProps,
+        activeTab: "worktrees",
+        onTabChange: () => {},
+      }),
+    );
+    expect(worktreesHtml).toContain('data-testid="worktrees-tab-view"');
+    expect(worktreesHtml).toContain("新建隔离 Git Worktree");
+
+    const terminalHtml = renderToStaticMarkup(
+      React.createElement(DevWorkbenchPanel, {
+        ...baseProps,
+        activeTab: "terminal",
+        onTabChange: () => {},
+      }),
+    );
+    expect(terminalHtml).toContain("交互式 PTY 终端");
+
+    const logsHtml = renderToStaticMarkup(
+      React.createElement(DevWorkbenchPanel, {
+        ...baseProps,
+        activeTab: "logs",
+        onTabChange: () => {},
+      }),
+    );
+    expect(logsHtml).toContain('data-testid="logs-viewer-panel"');
+    expect(logsHtml).toContain("Orbit Mesh ready on 127.0.0.1:53292");
+  });
+
+  it("parses ANSI SGR colors, carriage returns, and screen clears for InteractiveTerminalView", () => {
+    const parsed = parseAnsiToLines(
+      "\x1b[32mOK\x1b[0m \x1b[1;34mblue\x1b[0m\r\nspin1\rspin2\n",
+    );
+    expect(parsed.length).toBe(3);
+    expect(parsed[0]![0]!.text).toBe("OK");
+    expect(parsed[0]![0]!.fg).toBe("#81c995");
+    expect(parsed[0]![2]!.bold).toBe(true);
+    expect(parsed[0]![2]!.fg).toBe("#8ab4f8");
+    expect(parsed[1]![0]!.text).toBe("spin2");
+
+    const cleared = parseAnsiToLines("old\n\x1b[2Jfresh");
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]![0]!.text).toBe("fresh");
+
+    expect(stripAnsiClient("\x1b[31merr\x1b[0m")).toBe("err");
+  });
+
+  it("covers every harness in HARNESS_CATALOG across HARNESS_CONFIG and HarnessBadge", () => {
+    expect(HARNESS_CATALOG.length).toBeGreaterThanOrEqual(23);
+    for (const entry of HARNESS_CATALOG) {
+      expect(HARNESS_CONFIG[entry.id]).toBeDefined();
+      expect(HARNESS_CONFIG[entry.id]!.label).toBe(entry.name);
+      const badgeHtml = renderToStaticMarkup(
+        React.createElement(HarnessBadge, { harness: entry.id }),
+      );
+      expect(badgeHtml).toContain(entry.shortLetter);
+    }
+  });
+
+  it("tokenizes quoted CLI commands and renders InteractiveTerminalView presets cleanly", () => {
+    expect(tokenizeCommandLine("")).toEqual([]);
+    expect(tokenizeCommandLine("gemini -p 'fix lint errors' --model \"gemini-2.5-pro\"")).toEqual([
+      "gemini",
+      "-p",
+      "fix lint errors",
+      "--model",
+      "gemini-2.5-pro",
+    ]);
+
+    const termHtml = renderToStaticMarkup(
+      React.createElement(InteractiveTerminalView, {
+        token: "test-token",
+        currentSessionId: "sess_1",
+        effectiveWorkspace: "~/orbit-mesh",
+        runtimeMode: "server",
+        onSendMessage: () => {},
+        onInsertDraft: () => {},
+        onNotify: () => {},
+      }),
+    );
+    expect(termHtml).toContain('data-testid="interactive-terminal-view"');
+    expect(termHtml).toContain("CLI 速启:");
+    expect(termHtml).toContain("gemini");
+  });
+
+  it("clamps panel widths, computes resize sides, and reorders workspace panels", () => {
+    expect(clampPanelWidth("sessions", 50)).toBe(180);
+    expect(clampPanelWidth("sessions", 999)).toBe(440);
+    expect(clampPanelWidth("dev", 900, 1280, 248 + 284)).toBe(468);
+    expect(clampInnerSize("diffFilesHeight", 10)).toBe(72);
+    expect(clampInnerSize("fileTreeWidth", 900)).toBe(420);
+
+    expect(getResizeSideForPanel(DEFAULT_PANEL_ORDER, "sessions")).toBe("right");
+    expect(getResizeSideForPanel(DEFAULT_PANEL_ORDER, "dev")).toBe("left");
+    expect(getResizeSideForPanel(DEFAULT_PANEL_ORDER, "members")).toBe("left");
+
+    const reordered = reorderPanels(DEFAULT_PANEL_ORDER, "dev", "sessions");
+    expect(reordered).toEqual(["dev", "sessions", "chat", "members"]);
+    expect(getResizeSideForPanel(reordered, "dev")).toBe("right");
+    expect(getResizeSideForPanel(reordered, "members")).toBe("left");
+  });
+
+  it("filters structured log entries, formats agent log prompts, and renders LogsViewerPanel", () => {
+    const errorsOnly = filterLogEntries(STANDALONE_DEMO_LOGS, { level: "error" });
+    expect(errorsOnly).toHaveLength(1);
+    expect(errorsOnly[0]!.category).toBe("workspace");
+
+    const ptyFiltered = filterLogEntries(STANDALONE_DEMO_LOGS, {
+      category: "pty",
+      search: "gemini",
+    });
+    expect(ptyFiltered).toHaveLength(1);
+    expect(ptyFiltered[0]!.level).toBe("warn");
+
+    const prompt = formatLogsForAgent(ptyFiltered, "@claude-lead");
+    expect(prompt).toContain("@claude-lead");
+    expect(prompt).toContain("[WARN] [pty] (gemini)");
+
+    const serverLogsHtml = renderToStaticMarkup(
+      React.createElement(LogsViewerPanel, {
+        token: "test-token",
+        runtimeMode: "server",
+        onSendMessage: () => {},
+        onInsertDraft: () => {},
+        onNotify: () => {},
+        onRequestConfirm: async () => false,
+      }),
+    );
+    expect(serverLogsHtml).toContain('data-testid="logs-viewer-panel"');
+    expect(serverLogsHtml).toContain("全部模块");
   });
 });

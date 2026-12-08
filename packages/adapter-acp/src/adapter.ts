@@ -1,6 +1,8 @@
 import path from "node:path";
 import fs from "node:fs";
 import {
+  ALL_HARNESS_ENV_KEYS,
+  HARNESS_CATALOG,
   redactSensitiveText,
   type AgentEvent,
   type HarnessKind,
@@ -48,24 +50,16 @@ function estimateContextWindow(model?: string): number {
   return 200_000;
 }
 
-const ALL_HARNESS_ENV_KEYS = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "DEEPSEEK_API_KEY",
-  "DEEPSEEK_BASE_URL",
-  "OPENAI_API_KEY",
-  "OPENAI_BASE_URL",
-  "GEMINI_API_KEY",
-  "ORBIT_TOKEN",
-  "ORBIT_DAEMON_TOKEN",
-] as const;
-
-const OWNED_ENV_KEYS: Record<string, ReadonlySet<string>> = {
-  "claude-code": new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]),
-  codex: new Set(["OPENAI_API_KEY", "OPENAI_BASE_URL", "GEMINI_API_KEY"]),
-  dsh: new Set(["DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"]),
-};
+const OWNED_ENV_KEYS: Record<string, ReadonlySet<string>> = Object.fromEntries(
+  HARNESS_CATALOG.map((entry) => [
+    entry.id,
+    new Set([
+      entry.envKeys.apiKey,
+      entry.envKeys.baseUrl,
+      ...(entry.envKeys.extraApiKeys ?? []),
+    ]),
+  ])
+);
 
 function buildIsolatedAcpEnv(
   kind: HarnessKind | "acp",

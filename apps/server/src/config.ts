@@ -11,6 +11,11 @@ export const HarnessConfigSchema = z.object({
   model: z.string().optional(),
   env: z.record(z.string(), z.string()).optional(),
   disabled: z.boolean().optional(),
+  transport: z.enum(["auto", "acp", "dsh", "pty"]).optional(),
+  ptyMode: z.enum(["one-shot", "persistent"]).optional(),
+  promptArg: z.string().optional(),
+  promptInput: z.enum(["arg", "stdin"]).optional(),
+  idleSettleMs: z.number().int().positive().optional(),
 });
 export type HarnessConfig = z.infer<typeof HarnessConfigSchema>;
 
@@ -50,6 +55,14 @@ export const OrbitConfigSchema = z.object({
       globalConcurrency: 4,
       maxQueuePerSeat: 8,
     }),
+  logging: z
+    .object({
+      level: z.enum(["debug", "info", "warn", "error"]).default("info"),
+      maxFileBytes: z.number().int().positive().default(5 * 1024 * 1024),
+      maxRotatedFiles: z.number().int().min(0).max(20).default(3),
+      maxMemoryEntries: z.number().int().positive().default(2000),
+    })
+    .optional(),
 });
 export type OrbitConfig = z.infer<typeof OrbitConfigSchema>;
 

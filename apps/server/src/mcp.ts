@@ -22,6 +22,7 @@ import {
 import type { StoreState } from "@orbit/projection";
 import type { OrbitConfig } from "./config.js";
 import type { GroupContextTracker } from "./group-chat.js";
+import type { OrbitLogger } from "./logger.js";
 
 export interface McpContext {
   registry: SeatRegistry;
@@ -31,6 +32,8 @@ export interface McpContext {
   token: string;
   config?: OrbitConfig;
   groupContext?: GroupContextTracker;
+  seatWorktrees?: Map<string, string>;
+  orbitLogger?: OrbitLogger;
   getProjection?: (sessionId?: string) => StoreState;
   getSecrets?: () => string[];
 }
@@ -256,9 +259,13 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
       serverInstance.setRequestHandler(CallToolRequestSchema, async (request) => {
         const toolName = request.params.name;
         const args = (request.params.arguments || {}) as Record<string, any>;
+        const startMs = Date.now();
 
         // Checkpoint 8: Authorization check for worker seat calling lead tools
         if (!isLead && (toolName === "mesh.delegate" || toolName === "mesh.cancel")) {
+          ctx.orbitLogger?.warn("mcp", `Permission denied for ${toolName}`, {
+            source: callerSeat.seatId,
+          });
           return {
             content: [
               {
@@ -287,6 +294,9 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
                 status: s.status,
                 disabled: Boolean(s.disabled),
                 busy: s.status === "working",
+                ...(ctx.seatWorktrees?.has(s.seatId)
+                  ? { worktree: ctx.seatWorktrees.get(s.seatId) }
+                  : {}),
               }));
               const availableWorkers = rawSeats
                 .filter((s) => s.role === "worker" && !s.disabled && s.status !== "offline")
@@ -351,12 +361,14 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
                 }
               }
 
+              const targetWorktree = ctx.seatWorktrees?.get(args.to);
               const envelope = ctx.router.createTask({
                 from,
                 to: args.to,
                 intent: "delegate",
                 goal: args.goal,
                 context: delegatedContext,
+                ...(targetWorktree ? { constraints: { cwd: targetWorktree } } : {}),
                 parentTaskId,
                 sessionId,
                 attachments: parentTask?.envelope?.attachments,
@@ -546,6 +558,11 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
           }
 
           // Checkpoint 6: structured response
+          const durationMs = Date.now() - startMs;
+          ctx.orbitLogger?.info("mcp", `MCP ${toolName} ok (${durationMs}ms)`, {
+            source: callerSeat.seatId,
+            meta: { tool: toolName, durationMs },
+          });
           return {
             content: [
               {
@@ -556,6 +573,11 @@ export function setupMcp(server: FastifyInstance, ctx: McpContext): void {
             isError: false,
           };
         } catch (err: any) {
+          const durationMs = Date.now() - startMs;
+          ctx.orbitLogger?.error("mcp", `MCP ${toolName} failed: ${err?.message || String(err)}`, {
+            source: callerSeat.seatId,
+            meta: { tool: toolName, durationMs },
+          });
           // Checkpoint 6: return structured error in content so model understands
           return {
             content: [

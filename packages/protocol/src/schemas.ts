@@ -1,14 +1,8 @@
 import { z } from "zod";
+import { HARNESS_ALIASES, HARNESS_KINDS } from "./harnesses.js";
 
-/** 六种受支持的 Harness。新增一家 = 加一个枚举值 + 一个 adapter 包。 */
-export const HarnessKindSchema = z.enum([
-  "claude-code",
-  "codex",
-  "dsh",
-  "openclaw",
-  "opencode",
-  "hermes",
-]);
+/** 受支持的 Harness 枚举（统一来源于 HARNESS_CATALOG 单一事实源）。 */
+export const HarnessKindSchema = z.enum(HARNESS_KINDS);
 export type HarnessKind = z.infer<typeof HarnessKindSchema>;
 
 /** 座位角色：lead 拥有编排工具，worker 只执行。移交主 Agent = 改这个标记位。 */
@@ -483,14 +477,7 @@ export type ClientFrame = z.infer<typeof ClientFrameSchema>;
  * 服务端启动日志与前端 UI（HarnessRail 的 mismatch 检测）共用这一份，
  * 避免"界面说正常、日志说可疑"的两处逻辑漂移。
  */
-export const HARNESS_ALIASES: Record<string, string[]> = {
-  "claude-code": ["claude", "anthropic"],
-  codex: ["codex", "openai"],
-  dsh: ["deepseek", "dsh"],
-  opencode: ["opencode"],
-  openclaw: ["openclaw"],
-  hermes: ["hermes"],
-};
+export { HARNESS_ALIASES };
 
 /** 子串匹配 agentName 是否属于该 harness（或任一已知 harness）。 */
 export function agentNameMatchesHarness(agentName: string, harness: string): boolean {

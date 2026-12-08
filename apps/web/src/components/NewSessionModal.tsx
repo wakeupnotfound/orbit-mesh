@@ -12,6 +12,9 @@ import {
 } from "lucide-react";
 import { Icon } from "./Icon.js";
 import type { SessionMeta } from "@orbit/protocol";
+import type { OrbitRuntimeMode } from "../a2ui/context.js";
+import type { StandaloneEngine } from "../standalone/engine.js";
+import { STUDYHACK_WORKSPACES } from "../standalone/scenarios.js";
 
 interface NewSessionModalProps {
   isOpen: boolean;
@@ -19,6 +22,8 @@ interface NewSessionModalProps {
   currentWorkspace?: string;
   onCreated: (session: SessionMeta) => void;
   token?: string;
+  runtimeMode?: OrbitRuntimeMode;
+  standaloneEngine?: StandaloneEngine | null;
 }
 
 const RECENT_WORKSPACES_KEY = "orbit_recent_workspaces";
@@ -29,6 +34,8 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
   currentWorkspace,
   onCreated,
   token,
+  runtimeMode,
+  standaloneEngine,
 }) => {
   const [title, setTitle] = useState("");
   const [workspace, setWorkspace] = useState(currentWorkspace || "");
@@ -81,6 +88,17 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
   }, [isOpen, onClose]);
 
   const loadDirectory = async (targetPath?: string) => {
+    if (runtimeMode === "standalone") {
+      setBrowseData({
+        path: targetPath || "~/StudyHack",
+        parent: null,
+        dirs: STUDYHACK_WORKSPACES.map((w) => ({
+          name: w.label,
+          path: w.path,
+        })),
+      });
+      return;
+    }
     setIsBrowseLoading(true);
     try {
       const p = targetPath ? `?path=${encodeURIComponent(targetPath)}` : "";
@@ -110,6 +128,10 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
   const validateWorkspace = async (targetPath: string) => {
     if (!targetPath.trim()) {
       setValidationResult(null);
+      return;
+    }
+    if (runtimeMode === "standalone") {
+      setValidationResult({ ok: true, isGitRepo: true });
       return;
     }
     setIsValidating(true);
@@ -143,6 +165,20 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
     setErrorMsg(null);
 
     try {
+      if (runtimeMode === "standalone" && standaloneEngine) {
+        const created = await standaloneEngine.createSession({
+          title: title.trim() || undefined,
+          workspace: workspace.trim() || undefined,
+          inheritMemory,
+        });
+        if (workspace.trim()) {
+          saveRecentWorkspace(workspace.trim());
+        }
+        onCreated(created);
+        onClose();
+        return;
+      }
+
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (token && token !== "auto") {
         headers["Authorization"] = `Bearer ${token}`;
@@ -266,7 +302,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                 工作区目录 (Workspace Path)
               </label>
               <span className="text-[10px] font-mono" style={{ color: "var(--a2-text-muted)" }}>
-                必须是本地绝对路径
+                {runtimeMode === "standalone" ? "在线沙箱支持虚拟科研工作区" : "必须是本地绝对路径"}
               </span>
             </div>
 

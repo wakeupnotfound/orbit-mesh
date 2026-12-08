@@ -1,10 +1,11 @@
-import type {
-  A2uiSurfaceState,
-  ChatMessage,
-  SeatView,
-  ServerFrame,
-  SessionTelemetry,
-  TaskView,
+import {
+  HARNESS_CATALOG,
+  type A2uiSurfaceState,
+  type ChatMessage,
+  type SeatView,
+  type ServerFrame,
+  type SessionTelemetry,
+  type TaskView,
 } from "@orbit/protocol";
 
 export function createEmptySessionMetrics(): SessionTelemetry {
@@ -80,14 +81,9 @@ export const initialStoreState: StoreState = {
   lastWarning: null,
 };
 
-export const HARNESS_COLORS: Record<string, string> = {
-  "claude-code": "#f59e0b",
-  codex: "#34d399",
-  hermes: "#fb923c",
-  dsh: "#8ab4f8",
-  openclaw: "#f472b6",
-  opencode: "#a78bfa",
-};
+export const HARNESS_COLORS: Record<string, string> = Object.fromEntries(
+  HARNESS_CATALOG.map((entry) => [entry.id, entry.color])
+);
 
 export type UiAction =
   | { kind: "frame"; frame: ServerFrame }
