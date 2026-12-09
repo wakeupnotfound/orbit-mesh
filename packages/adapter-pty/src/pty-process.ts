@@ -175,6 +175,19 @@ while True:
     if exit_status is not None and drain_deadline is not None and time.monotonic() >= drain_deadline:
         break
 
+if exit_status is None:
+    try:
+        wpid, status = os.waitpid(pid, 0)
+        if wpid == pid:
+            if os.WIFEXITED(status):
+                exit_status = os.WEXITSTATUS(status)
+            elif os.WIFSIGNALED(status):
+                exit_status = 128 + os.WTERMSIG(status)
+            else:
+                exit_status = 1
+    except ChildProcessError:
+        exit_status = 0
+
 try:
     os.close(master_fd)
 except Exception:
